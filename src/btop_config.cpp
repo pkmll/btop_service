@@ -16,6 +16,10 @@ indent = tab
 tab-size = 4
 */
 
+// Copyright 2026 btop_service contributors
+// Modified 2026 for btop_service: get_xdg_state_dir is a runtime helper because
+// std::getenv is not usable in a constexpr function with GCC 12.
+
 #include <array>
 #include <atomic>
 #include <filesystem>
@@ -844,7 +848,7 @@ namespace Config {
 		}
 	}
 
-	static constexpr auto get_xdg_state_dir() -> std::optional<fs::path> {
+	static auto get_xdg_state_dir() -> std::optional<fs::path> {
 		std::optional<fs::path> xdg_state_home;
 
 		{
