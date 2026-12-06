@@ -367,6 +367,9 @@ sudo rmdir /opt/btop_service 2>/dev/null || true
 
 ## API
 
+See [API.en.md](API.en.md) for the complete JSON root object, field types,
+units, `null` semantics, and error responses.
+
 ### `GET /health`
 
 ```bash

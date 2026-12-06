@@ -145,7 +145,7 @@ if(BTOP_LTO)
 endif()
 
 install(TARGETS btop_service RUNTIME)
-install(FILES LICENSE NOTICE README.md README.en.md THIRD_PARTY_NOTICES.md
+install(FILES LICENSE NOTICE README.md README.en.md API.md API.en.md THIRD_PARTY_NOTICES.md
   DESTINATION "share/doc/btop_service"
 )
 install(FILES .env.example

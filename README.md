@@ -361,6 +361,9 @@ sudo rmdir /opt/btop_service 2>/dev/null || true
 
 ## API
 
+完整的 JSON 根对象、各字段类型、单位、`null` 语义和错误响应见
+[API.md](API.md)。
+
 ### `GET /health`
 
 ```bash
