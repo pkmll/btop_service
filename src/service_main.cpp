@@ -1,10 +1,12 @@
 // Copyright 2026 btop_service contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstdint>
 #include <csignal>
 #include <iostream>
@@ -17,6 +19,7 @@
 #include "btop_shared.hpp"
 #include "service_http.hpp"
 #include "service_metrics.hpp"
+#include "service_security.hpp"
 
 namespace {
 	std::atomic<bool> stopping { false };
@@ -29,6 +32,9 @@ namespace {
 		std::string host = "127.0.0.1";
 		std::uint16_t port = 8080;
 		std::chrono::milliseconds interval { 2000 };
+		std::string api_key;
+		bool require_api_key = false;
+		bool authentication_enabled = false;
 	};
 
 	void print_help() {
@@ -39,8 +45,14 @@ namespace {
 			<< "  --host <address>     Listen address (default: 127.0.0.1)\n"
 			<< "  --port <port>        Listen port, 1-65535 (default: 8080)\n"
 			<< "  --interval <ms>      Sampling interval, >= 100 (default: 2000)\n"
+			<< "  --api-key <key>      Require this API key, at least 16 chars\n"
+			<< "  --require-api-key    Require an API key even on loopback/private hosts\n"
 			<< "  --help               Show this help\n"
 			<< "  --version            Show version\n\n"
+			<< "Endpoint authentication:\n"
+			<< "  Wildcard/public listen addresses require an API key automatically.\n"
+			<< "  The key can also be supplied with BTOP_SERVICE_API_KEY.\n"
+			<< "  Use Authorization: Bearer <key> or X-API-Key: <key>.\n\n"
 			<< "Endpoints:\n"
 			<< "  GET /health\n"
 			<< "  GET /api/v1/metrics\n";
@@ -107,7 +119,13 @@ namespace {
 			}
 		});
 
-		const auto handler = [&cache](const Service::HttpRequest& request) -> Service::HttpResponse {
+		const auto handler = [&cache, &options](const Service::HttpRequest& request) -> Service::HttpResponse {
+			if (options.authentication_enabled) {
+				const auto provided_key = Service::extract_api_key(request);
+				if (not provided_key.has_value() or not Service::secure_equals(*provided_key, options.api_key)) {
+					return {401, R"({"error":"unauthorized"})"};
+				}
+			}
 			if (request.method != "GET") return {405, R"({"error":"method not allowed"})"};
 			const auto path = request.target.substr(0, request.target.find('?'));
 			if (path == "/health") return {200, R"({"status":"ok"})"};
@@ -119,7 +137,8 @@ namespace {
 		};
 
 		std::cout << "btop_service listening on " << options.host << ':' << options.port
-			<< ", sampling every " << options.interval.count() << " ms" << std::endl;
+			<< ", sampling every " << options.interval.count() << " ms"
+			<< (options.authentication_enabled ? ", API key required" : ", no API key") << std::endl;
 		Service::serve(options.host, options.port, stopping, handler);
 
 		sampler.request_stop();
@@ -133,6 +152,9 @@ namespace {
 int main(int argc, char** argv) {
 	Options options;
 	try {
+		if (const char* environment_key = std::getenv("BTOP_SERVICE_API_KEY"); environment_key != nullptr) {
+			options.api_key = environment_key;
+		}
 		for (int index = 1; index < argc; ++index) {
 			const std::string_view argument(argv[index]);
 			auto next_value = [&]() -> std::string_view {
@@ -157,9 +179,32 @@ int main(int argc, char** argv) {
 			else if (argument == "--interval") {
 				options.interval = std::chrono::milliseconds(parse_number(next_value(), 100, 86'400'000, "--interval"));
 			}
+			else if (argument == "--api-key") {
+				options.api_key = next_value();
+				if (options.api_key.empty()) throw std::runtime_error("--api-key cannot be empty");
+			}
+			else if (argument == "--require-api-key") {
+				options.require_api_key = true;
+			}
 			else {
 				throw std::runtime_error("Unknown option: " + std::string(argument));
 			}
+		}
+
+		if (not options.api_key.empty()) {
+			if (options.api_key.size() < 16) throw std::runtime_error("--api-key/BTOP_SERVICE_API_KEY must contain at least 16 characters");
+			if (std::any_of(options.api_key.begin(), options.api_key.end(), [](unsigned char character) {
+				return character <= 0x20 or character == 0x7f;
+			})) {
+				throw std::runtime_error("API key must not contain whitespace or control characters");
+			}
+		}
+
+		const bool host_requires_key = Service::host_requires_api_key(options.host);
+		options.authentication_enabled = host_requires_key or options.require_api_key or not options.api_key.empty();
+		if ((host_requires_key or options.require_api_key) and options.api_key.empty()) {
+			throw std::runtime_error("API key required for listen address " + options.host
+				+ "; set --api-key or BTOP_SERVICE_API_KEY");
 		}
 
 		std::signal(SIGINT, request_stop);

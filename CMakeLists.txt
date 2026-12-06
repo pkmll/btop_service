@@ -130,7 +130,7 @@ set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 target_link_libraries(btop_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
-add_library(btop_http STATIC src/service_http.cpp)
+add_library(btop_http STATIC src/service_http.cpp src/service_security.cpp)
 target_include_directories(btop_http PUBLIC src)
 target_compile_options(btop_http PRIVATE -Wall -Wextra -Wpedantic)
 

@@ -11,6 +11,7 @@
 ## 功能
 
 - 只读 HTTP JSON API
+- 可选 API Key 验证；通配或公网监听地址强制启用
 - CPU 使用率、每核心使用率、平均负载、频率、温度和功耗
 - 内存、交换分区和挂载磁盘使用情况
 - 各网络接口的地址、吞吐量和累计流量
@@ -55,6 +56,7 @@ cmake --build build -j"$(nproc)"
 - 监听地址：`127.0.0.1`
 - 端口：`8080`
 - 采样间隔：`2000` 毫秒
+- API Key：回环和私网地址默认不要求；`0.0.0.0`、`::` 和公网地址强制要求
 
 参数：
 
@@ -62,14 +64,23 @@ cmake --build build -j"$(nproc)"
 --host <address>     监听地址
 --port <port>        监听端口，1-65535
 --interval <ms>      采样间隔，>= 100
+--api-key <key>      设置访问 Key，至少 16 个字符
+--require-api-key    即使监听本机/局域网也要求 Key
 --help               显示帮助
 --version            显示版本
 ```
 
-示例：
+示例。`0.0.0.0` 属于通配地址，必须配置 Key：
 
 ```bash
+export BTOP_SERVICE_API_KEY="$(openssl rand -hex 32)"
 ./build/btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+本机或私网地址可以不带 Key；也可以主动启用：
+
+```bash
+BTOP_SERVICE_API_KEY="your-key-at-least-16-chars" ./build/btop_service --require-api-key
 ```
 
 ## API
@@ -88,16 +99,36 @@ curl -s http://127.0.0.1:8080/health
 curl -s http://127.0.0.1:8080/api/v1/metrics | jq .
 ```
 
+启用 API Key 后，所有端点都要求验证：
+
+```bash
+curl -H "Authorization: Bearer $BTOP_SERVICE_API_KEY" \
+  http://127.0.0.1:8080/api/v1/metrics | jq .
+
+# 也支持 X-API-Key
+curl -H "X-API-Key: $BTOP_SERVICE_API_KEY" \
+  http://127.0.0.1:8080/api/v1/metrics | jq .
+```
+
 响应包含 `cpu`、`memory`、`disks`、`network`、`processes` 和 `gpus`
 等部分。平台或设备无法提供的值会表示为 `null` 或空数组。
 
 ## 安全
 
-默认只监听回环地址。服务不提供身份验证或 TLS，监控响应中会包含
-进程命令行、用户名、网络地址以及其他主机信息。
+默认只监听回环地址。API Key 策略如下：
 
-不要将服务直接暴露在不可信网络中。如果需要远程访问，请将其置于
-防火墙、带身份验证的反向代理或私有覆盖网络之后。
+- `127.0.0.0/8`、`::1`、RFC1918 私网、IPv6 ULA 和 link-local 地址默认不要求 Key。
+- `0.0.0.0`、`::`、公网地址或解析到公网的主机名必须配置 Key，否则拒绝启动。
+- 在允许免 Key 的地址上，也可以通过 `--api-key`、`BTOP_SERVICE_API_KEY`
+  或 `--require-api-key` 主动启用验证。
+- Key 至少 16 个字符，不能包含空白或控制字符。
+- 推荐使用 `BTOP_SERVICE_API_KEY` 环境变量；`--api-key` 会出现在进程参数中。
+- 请求使用 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`，
+  不要把 Key 放进 URL 查询参数。
+
+服务不提供 TLS。监控响应中会包含进程命令行、用户名、网络地址以及其他
+主机信息，不要将服务直接暴露在不可信网络中。远程访问时请配合防火墙、
+TLS 终止反向代理或私有覆盖网络。
 
 ## 项目状态
 

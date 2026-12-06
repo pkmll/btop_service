@@ -19,6 +19,25 @@ namespace Service {
 	namespace {
 		constexpr std::size_t max_header_size = 16 * 1024;
 
+		[[nodiscard]] auto ascii_iequals(std::string_view lhs, std::string_view rhs) -> bool {
+			if (lhs.size() != rhs.size()) return false;
+			for (std::size_t index = 0; index < lhs.size(); ++index) {
+				const auto left = static_cast<unsigned char>(lhs.at(index));
+				const auto right = static_cast<unsigned char>(rhs.at(index));
+				const auto lower = [](unsigned char value) {
+					return value >= 'A' and value <= 'Z' ? static_cast<unsigned char>(value + ('a' - 'A')) : value;
+				};
+				if (lower(left) != lower(right)) return false;
+			}
+			return true;
+		}
+
+		[[nodiscard]] auto trim_ows(std::string_view value) -> std::string_view {
+			while (not value.empty() and (value.front() == ' ' or value.front() == '\t')) value.remove_prefix(1);
+			while (not value.empty() and (value.back() == ' ' or value.back() == '\t')) value.remove_suffix(1);
+			return value;
+		}
+
 		class Socket {
 		public:
 			explicit Socket(int fd = -1) : fd_(fd) {}
@@ -46,6 +65,7 @@ namespace Service {
 			switch (status) {
 				case 200: return "OK";
 				case 400: return "Bad Request";
+				case 401: return "Unauthorized";
 				case 404: return "Not Found";
 				case 405: return "Method Not Allowed";
 				case 408: return "Request Timeout";
@@ -155,11 +175,28 @@ namespace Service {
 		HttpRequest request {
 			std::string(line.substr(0, first_space)),
 			std::string(line.substr(first_space + 1, second_space - first_space - 1)),
-			std::string(line.substr(second_space + 1))
+			std::string(line.substr(second_space + 1)),
+			{},
+			{}
 		};
 		if (request.method.empty() or request.target.empty() or request.target.front() != '/'
 			or (request.version != "HTTP/1.1" and request.version != "HTTP/1.0")) {
 			return std::nullopt;
+		}
+
+		for (std::size_t position = line_end + 2; position < input.size();) {
+			const auto header_end = input.find("\r\n", position);
+			if (header_end == std::string_view::npos) break;
+			const auto header = input.substr(position, header_end - position);
+			if (header.empty()) break;
+			const auto colon = header.find(':');
+			if (colon != std::string_view::npos) {
+				const auto name = header.substr(0, colon);
+				const auto value = trim_ows(header.substr(colon + 1));
+				if (ascii_iequals(name, "authorization")) request.authorization.assign(value);
+				else if (ascii_iequals(name, "x-api-key")) request.api_key.assign(value);
+			}
+			position = header_end + 2;
 		}
 		return request;
 	}
@@ -170,6 +207,7 @@ namespace Service {
 			+ "\r\nContent-Length: " + std::to_string(response.body.size())
 			+ "\r\nCache-Control: no-store"
 			+ "\r\nX-Content-Type-Options: nosniff";
+		if (response.status == 401) output += "\r\nWWW-Authenticate: Bearer realm=\"btop_service\"";
 		if (response.status == 405) output += "\r\nAllow: GET";
 		output += "\r\nConnection: close\r\n\r\n";
 		output += response.body;

@@ -15,6 +15,8 @@ namespace Service {
 		std::string method;
 		std::string target;
 		std::string version;
+		std::string authorization;
+		std::string api_key;
 	};
 
 	struct HttpResponse {
