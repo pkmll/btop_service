@@ -155,6 +155,9 @@ install(FILES .env.example
   DESTINATION "bin"
   RENAME ".env.example"
 )
+install(PROGRAMS generate-env.sh
+  DESTINATION "bin"
+)
 
 include(CTest)
 if(BUILD_TESTING)

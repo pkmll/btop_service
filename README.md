@@ -92,6 +92,17 @@ chmod 600 .env
 ./btop_service --host 0.0.0.0 --port 8080 --interval 2000
 ```
 
+也可以使用发布包中的脚本自动生成随机 Key，无需手工编辑：
+
+```bash
+./generate-env.sh
+./btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+脚本会在自身所在目录创建权限为 `600` 的 `.env`。已有 `.env` 时默认
+拒绝覆盖，需要替换时使用 `./generate-env.sh --force`。如果选择手动配置，
+继续使用 `.env.example`。
+
 也可以不落盘，使用环境变量：
 
 ```bash

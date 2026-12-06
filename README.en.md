@@ -93,6 +93,17 @@ chmod 600 .env
 ./btop_service --host 0.0.0.0 --port 8080 --interval 2000
 ```
 
+The release archive also includes a helper that generates a random key:
+
+```bash
+./generate-env.sh
+./btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+The script writes a mode-`600` `.env` beside itself. It refuses to overwrite an
+existing `.env`; use `./generate-env.sh --force` to replace it. Use
+`.env.example` when configuring the key manually.
+
 The key can also be supplied without writing a file:
 
 ```bash
