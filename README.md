@@ -148,7 +148,7 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 sudo ./install.sh
 ```
 
-默认配置：
+安装后可以直接使用 `/opt/btop_service/uninstall.sh` 卸载。默认配置：
 
 - 监听：`0.0.0.0:8080`
 - 采样间隔：`2000` 毫秒
@@ -204,7 +204,7 @@ sudo systemctl enable --now btop_service.service
 ```bash
 # 1. 安装程序、配置示例和文档
 sudo install -d -m 0755 /opt/btop_service
-sudo install -m 0755 btop_service generate-env.sh /opt/btop_service/
+sudo install -m 0755 btop_service generate-env.sh uninstall.sh /opt/btop_service/
 sudo install -m 0644 .env.example LICENSE NOTICE README.md README.en.md \
   THIRD_PARTY_NOTICES.md /opt/btop_service/
 
@@ -248,6 +248,57 @@ sudo systemctl status btop_service.service --no-pager
 sudo journalctl -u btop_service.service -f
 sudo systemctl restart btop_service.service
 sudo systemctl disable --now btop_service.service
+```
+
+### 卸载与清理
+
+使用安装目录中的 `uninstall.sh`（也可使用发布包中的同名脚本）停止并删除
+systemd 服务、程序和已知安装文件。默认保留 `.env`，避免误删 API Key：
+
+```bash
+sudo /opt/btop_service/uninstall.sh
+```
+
+完全清理，包括 `.env` 和已空的安装目录：
+
+```bash
+sudo /opt/btop_service/uninstall.sh --purge
+```
+
+可先查看计划：
+
+```bash
+./uninstall.sh --dry-run
+```
+
+卸载脚本只删除已知文件，不使用 `rm -rf`；安装目录中如果有其他文件会保留
+并给出提示。使用自定义安装目录或 systemd 目录时，传入相同的
+`--install-dir` / `--service-dir`。
+
+手动清理（复制粘贴）：
+
+```bash
+# 停止并禁用服务
+sudo systemctl disable --now btop_service.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/btop_service.service
+sudo rm -f /etc/systemd/system/multi-user.target.wants/btop_service.service
+sudo systemctl daemon-reload 2>/dev/null || true
+
+# 删除程序和文档
+sudo rm -f /opt/btop_service/btop_service
+sudo rm -f /opt/btop_service/generate-env.sh
+sudo rm -f /opt/btop_service/.env.example
+sudo rm -f /opt/btop_service/LICENSE
+sudo rm -f /opt/btop_service/NOTICE
+sudo rm -f /opt/btop_service/README.md
+sudo rm -f /opt/btop_service/README.en.md
+sudo rm -f /opt/btop_service/THIRD_PARTY_NOTICES.md
+
+# 仅在确认不再需要 Key 时删除配置
+sudo rm -f /opt/btop_service/.env
+
+# 删除空目录（有未知文件时 rmdir 会自动保留）
+sudo rmdir /opt/btop_service 2>/dev/null || true
 ```
 
 ## API

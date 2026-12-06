@@ -116,7 +116,7 @@ else
     exit 1
 fi
 
-for required_file in generate-env.sh .env.example LICENSE NOTICE README.md README.en.md THIRD_PARTY_NOTICES.md; do
+for required_file in uninstall.sh generate-env.sh .env.example LICENSE NOTICE README.md README.en.md THIRD_PARTY_NOTICES.md; do
     if [ ! -f "$script_dir/$required_file" ]; then
         printf 'Missing required file: %s\n' "$script_dir/$required_file" >&2
         exit 1
@@ -148,6 +148,7 @@ fi
 install -d -m 0755 "$install_dir"
 install -m 0755 "$source_binary" "$install_dir/btop_service"
 install -m 0755 "$script_dir/generate-env.sh" "$install_dir/generate-env.sh"
+install -m 0755 "$script_dir/uninstall.sh" "$install_dir/uninstall.sh"
 install -m 0644 "$script_dir/.env.example" "$install_dir/.env.example"
 for document in LICENSE NOTICE README.md README.en.md THIRD_PARTY_NOTICES.md; do
     install -m 0644 "$script_dir/$document" "$install_dir/$document"

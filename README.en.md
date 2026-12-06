@@ -150,7 +150,7 @@ and starts the service:
 sudo ./install.sh
 ```
 
-Defaults:
+The installed `/opt/btop_service/uninstall.sh` can be used for removal. Defaults:
 
 - Listen address: `0.0.0.0:8080`
 - Sampling interval: `2000` ms
@@ -208,7 +208,7 @@ Without `install.sh`, run these commands from the release directory:
 ```bash
 # 1. Install the program, example configuration, and documentation.
 sudo install -d -m 0755 /opt/btop_service
-sudo install -m 0755 btop_service generate-env.sh /opt/btop_service/
+sudo install -m 0755 btop_service generate-env.sh uninstall.sh /opt/btop_service/
 sudo install -m 0644 .env.example LICENSE NOTICE README.md README.en.md \
   THIRD_PARTY_NOTICES.md /opt/btop_service/
 
@@ -252,6 +252,58 @@ sudo systemctl status btop_service.service --no-pager
 sudo journalctl -u btop_service.service -f
 sudo systemctl restart btop_service.service
 sudo systemctl disable --now btop_service.service
+```
+
+### Uninstall and cleanup
+
+The installed `/opt/btop_service/uninstall.sh` (or the copy from the release
+archive) stops and removes the systemd service, the program, and known installed
+files. `.env` is preserved by default to avoid deleting the API key accidentally:
+
+```bash
+sudo /opt/btop_service/uninstall.sh
+```
+
+For a complete cleanup, including `.env` and the empty install directory:
+
+```bash
+sudo /opt/btop_service/uninstall.sh --purge
+```
+
+Preview the plan first:
+
+```bash
+./uninstall.sh --dry-run
+```
+
+The uninstaller removes only known files and never uses `rm -rf`; unknown files
+in the install directory are preserved and reported. If a custom install or
+systemd directory was used, pass the same `--install-dir` / `--service-dir`.
+
+Manual cleanup (copy and paste):
+
+```bash
+# Stop and disable the service.
+sudo systemctl disable --now btop_service.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/btop_service.service
+sudo rm -f /etc/systemd/system/multi-user.target.wants/btop_service.service
+sudo systemctl daemon-reload 2>/dev/null || true
+
+# Remove the program and documentation.
+sudo rm -f /opt/btop_service/btop_service
+sudo rm -f /opt/btop_service/generate-env.sh
+sudo rm -f /opt/btop_service/.env.example
+sudo rm -f /opt/btop_service/LICENSE
+sudo rm -f /opt/btop_service/NOTICE
+sudo rm -f /opt/btop_service/README.md
+sudo rm -f /opt/btop_service/README.en.md
+sudo rm -f /opt/btop_service/THIRD_PARTY_NOTICES.md
+
+# Remove the key only when it is no longer needed.
+sudo rm -f /opt/btop_service/.env
+
+# Remove the directory only if it is empty.
+sudo rmdir /opt/btop_service 2>/dev/null || true
 ```
 
 ## API
