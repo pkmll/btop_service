@@ -58,8 +58,28 @@ It cannot run directly on Debian 12 (glibc 2.36) or other older systems.
 
 ### Other Linux distributions: build from source
 
-Use the distribution's native compiler toolchain to build from source, then run
-the installer from the source tree:
+Install the build dependencies for your distribution, then build from source.
+
+Debian / Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake git
+```
+
+Fedora / RHEL:
+
+```bash
+sudo dnf install -y gcc-c++ make cmake git
+```
+
+Arch Linux:
+
+```bash
+sudo pacman -S --needed base-devel cmake git
+```
+
+Then clone, build, and install:
 
 ```bash
 git clone https://gitcode.com/pkmll/btop_service.git
@@ -74,6 +94,10 @@ sudo sh ./install.sh
 
 A source-built binary depends only on the host distribution's glibc and
 libstdc++ ABI, so it can be moved to machines with the same ABI environment.
+
+If the CMake or compiler version checks fail, install CMake 3.25+, a C++23
+compiler, and POSIX thread support. The versions shipped by Debian 12 normally
+meet the minimum requirements.
 
 ## Run
 

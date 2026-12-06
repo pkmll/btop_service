@@ -57,7 +57,28 @@ Release 中的 amd64 预编译包在 **Ubuntu 24.04** 上构建，文件名带�
 
 ### 其他 Linux 发行版：源码编译
 
-其他发行版请使用系统自带的编译工具链从源码构建，然后在源码目录运行安装器：
+其他发行版请先安装构建依赖，再从源码构建。
+
+Debian / Ubuntu：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake git
+```
+
+Fedora / RHEL：
+
+```bash
+sudo dnf install -y gcc-c++ make cmake git
+```
+
+Arch Linux：
+
+```bash
+sudo pacman -S --needed base-devel cmake git
+```
+
+然后拉取源码、编译并安装：
 
 ```bash
 git clone https://gitcode.com/pkmll/btop_service.git
@@ -72,6 +93,10 @@ sudo sh ./install.sh
 
 源码构建后的二进制只依赖当前发行版的 glibc/libstdc++，可以迁移到同一
 发行版和 ABI 环境的其他机器。
+
+如果 CMake 或编译器版本检查失败，请安装满足项目要求的 CMake 3.25+、C++23
+编译器和 POSIX 线程支持。Debian 12 自带的 `cmake`/`g++` 通常可以满足最低
+版本要求。
 
 ## 运行
 
