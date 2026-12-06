@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include <arpa/inet.h>
@@ -125,4 +128,66 @@ namespace Service {
 		}
 		return difference == 0;
 	}
+
+	auto parse_dotenv_api_key(std::string_view contents) -> std::optional<std::string> {
+		if (contents.starts_with("\xEF\xBB\xBF")) contents.remove_prefix(3);
+
+		const auto trim_line = [](std::string_view value) {
+				while (not value.empty() and (value.front() == ' ' or value.front() == '\t' or value.front() == '\r')) value.remove_prefix(1);
+				while (not value.empty() and (value.back() == ' ' or value.back() == '\t' or value.back() == '\r')) value.remove_suffix(1);
+				return value;
+		};
+
+		std::optional<std::string> api_key;
+		std::size_t line_number = 0;
+		for (std::size_t position = 0; position <= contents.size();) {
+			const auto line_end = contents.find('\n', position);
+			const auto raw_line = contents.substr(position, line_end == std::string_view::npos
+				? std::string_view::npos : line_end - position);
+			++line_number;
+			position = line_end == std::string_view::npos ? contents.size() + 1 : line_end + 1;
+
+			auto line = trim_line(raw_line);
+			if (line.empty() or line.front() == '#') continue;
+			if (line.starts_with("export ")) line = trim_line(line.substr(7));
+
+			const auto equals = line.find('=');
+			if (equals == std::string_view::npos) continue;
+			const auto name = trim_line(line.substr(0, equals));
+			if (name != "BTOP_SERVICE_API_KEY") continue;
+			if (api_key.has_value()) {
+				throw std::runtime_error(".env contains duplicate BTOP_SERVICE_API_KEY entries (line "
+					+ std::to_string(line_number) + ")");
+			}
+
+			auto value = trim_line(line.substr(equals + 1));
+			if (value.empty()) {
+				throw std::runtime_error(".env BTOP_SERVICE_API_KEY is empty (line "
+					+ std::to_string(line_number) + ")");
+			}
+			const bool starts_quoted = value.front() == '"' or value.front() == '\'';
+			const bool ends_quoted = value.back() == '"' or value.back() == '\'';
+			if (starts_quoted or ends_quoted) {
+				if (value.size() < 2 or value.front() != value.back()) {
+					throw std::runtime_error(".env BTOP_SERVICE_API_KEY has mismatched quotes (line "
+						+ std::to_string(line_number) + ")");
+				}
+				value = value.substr(1, value.size() - 2);
+				if (value.empty()) {
+					throw std::runtime_error(".env BTOP_SERVICE_API_KEY is empty (line "
+						+ std::to_string(line_number) + ")");
+				}
+			}
+			api_key = std::string(value);
+		}
+		return api_key;
+	}
+	auto load_dotenv_api_key(const std::filesystem::path& path) -> std::optional<std::string> {
+		std::ifstream file(path, std::ios::binary);
+		if (not file) throw std::runtime_error("Could not open .env: " + path.string());
+		const std::string contents { std::istreambuf_iterator<char> { file }, {} };
+		if (contents.size() > 64 * 1024) throw std::runtime_error(".env is too large: " + path.string());
+		return parse_dotenv_api_key(contents);
+	}
+
 }

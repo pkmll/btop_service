@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "service_http.hpp"
@@ -13,4 +15,6 @@ namespace Service {
 	[[nodiscard]] auto host_requires_api_key(std::string_view host) -> bool;
 	[[nodiscard]] auto extract_api_key(const HttpRequest& request) -> std::optional<std::string_view>;
 	[[nodiscard]] auto secure_equals(std::string_view lhs, std::string_view rhs) -> bool;
+	[[nodiscard]] auto parse_dotenv_api_key(std::string_view contents) -> std::optional<std::string>;
+	[[nodiscard]] auto load_dotenv_api_key(const std::filesystem::path& path) -> std::optional<std::string>;
 }

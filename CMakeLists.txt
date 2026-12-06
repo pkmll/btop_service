@@ -148,6 +148,13 @@ install(TARGETS btop_service RUNTIME)
 install(FILES LICENSE NOTICE README.md README.en.md THIRD_PARTY_NOTICES.md
   DESTINATION "share/doc/btop_service"
 )
+install(FILES .env.example
+  DESTINATION "share/doc/btop_service"
+)
+install(FILES .env.example
+  DESTINATION "bin"
+  RENAME ".env.example"
+)
 
 include(CTest)
 if(BUILD_TESTING)

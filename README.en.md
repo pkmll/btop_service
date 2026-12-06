@@ -71,7 +71,29 @@ Options:
 --version            Show version
 ```
 
-Example. `0.0.0.0` is a wildcard address and therefore requires a key:
+Example. `0.0.0.0` is a wildcard address and therefore requires a key.
+The recommended option is to store it in `.env` beside the executable:
+
+```bash
+# For a source build, the binary is in build/, so put .env there.
+cp .env.example build/.env
+chmod 600 build/.env
+# Edit build/.env and set BTOP_SERVICE_API_KEY to a random value of 16+ characters.
+
+./build/btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+A release archive contains `btop_service` and `.env.example` in the same
+directory. Run these commands in that directory:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# Edit .env, then start the service.
+./btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+The key can also be supplied without writing a file:
 
 ```bash
 export BTOP_SERVICE_API_KEY="$(openssl rand -hex 32)"
@@ -83,6 +105,27 @@ Loopback and private addresses can run without a key, or enable one explicitly:
 ```bash
 BTOP_SERVICE_API_KEY="your-key-at-least-16-chars" ./build/btop_service --require-api-key
 ```
+
+### API key and `.env`
+
+Key precedence, highest first:
+
+1. `--api-key <key>`
+2. `BTOP_SERVICE_API_KEY` environment variable
+3. `.env` beside the executable
+
+The `.env` file is read only from the directory containing the `btop_service`
+executable, not from the current working directory. Example:
+
+```dotenv
+# Comment
+BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
+```
+
+`export BTOP_SERVICE_API_KEY=...` and single or double quotes are accepted.
+Duplicate `BTOP_SERVICE_API_KEY` entries cause startup to fail. Set
+`chmod 600 .env`; the service warns if the file is readable by group or other
+users. `.env` is ignored by Git, so never commit a real key.
 
 ## API
 
@@ -126,8 +169,9 @@ The default bind address is loopback-only. API key policy:
 - On addresses that are exempt by default, authentication can be enabled with
   `--api-key`, `BTOP_SERVICE_API_KEY`, or `--require-api-key`.
 - Keys must contain at least 16 characters and no whitespace or control characters.
-- Prefer the `BTOP_SERVICE_API_KEY` environment variable; `--api-key` is visible
-  in process arguments.
+- Prefer a mode-`600` `.env` beside the executable, or the
+  `BTOP_SERVICE_API_KEY` environment variable. `--api-key` is visible in
+  process arguments.
 - Send the key with `Authorization: Bearer <key>` or `X-API-Key: <key>`.
   Do not put it in URL query parameters.
 

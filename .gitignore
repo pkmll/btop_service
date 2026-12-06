@@ -54,6 +54,7 @@ build-*/
 bin
 btop
 /dist/
+.env
 /obj/
 config.h
 .*/

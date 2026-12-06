@@ -70,7 +70,29 @@ cmake --build build -j"$(nproc)"
 --version            显示版本
 ```
 
-示例。`0.0.0.0` 属于通配地址，必须配置 Key：
+示例。`0.0.0.0` 属于通配地址，必须配置 Key。推荐将 Key 保存到
+可执行文件同目录的 `.env`：
+
+```bash
+# 源码构建的二进制位于 build/，因此 .env 也放在 build/
+cp .env.example build/.env
+chmod 600 build/.env
+# 编辑 build/.env，设置 BTOP_SERVICE_API_KEY=至少 16 个字符的随机值
+
+./build/btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+发布包中的 `btop_service` 和 `.env.example` 位于同一目录，直接在二进制
+目录执行：
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# 编辑 .env 后启动
+./btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+也可以不落盘，使用环境变量：
 
 ```bash
 export BTOP_SERVICE_API_KEY="$(openssl rand -hex 32)"
@@ -82,6 +104,27 @@ export BTOP_SERVICE_API_KEY="$(openssl rand -hex 32)"
 ```bash
 BTOP_SERVICE_API_KEY="your-key-at-least-16-chars" ./build/btop_service --require-api-key
 ```
+
+### API Key 与 `.env`
+
+Key 来源优先级从高到低：
+
+1. `--api-key <key>`
+2. `BTOP_SERVICE_API_KEY` 环境变量
+3. 可执行文件同目录的 `.env`
+
+`.env` 只从 `btop_service` 可执行文件所在目录读取，不读取启动时的当前
+工作目录。文件格式：
+
+```dotenv
+# 注释
+BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
+```
+
+也支持 `export BTOP_SERVICE_API_KEY=...` 和单双引号。重复定义
+`BTOP_SERVICE_API_KEY` 会导致启动失败。建议执行 `chmod 600 .env`；
+如果文件对组或其他用户可读，服务会输出警告。`.env` 已被加入
+`.gitignore`，不要提交真实 Key。
 
 ## API
 
@@ -122,7 +165,8 @@ curl -H "X-API-Key: $BTOP_SERVICE_API_KEY" \
 - 在允许免 Key 的地址上，也可以通过 `--api-key`、`BTOP_SERVICE_API_KEY`
   或 `--require-api-key` 主动启用验证。
 - Key 至少 16 个字符，不能包含空白或控制字符。
-- 推荐使用 `BTOP_SERVICE_API_KEY` 环境变量；`--api-key` 会出现在进程参数中。
+- 推荐使用可执行文件同目录、权限为 `600` 的 `.env`；也可以使用
+  `BTOP_SERVICE_API_KEY`。`--api-key` 会出现在进程参数中。
 - 请求使用 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`，
   不要把 Key 放进 URL 查询参数。
 

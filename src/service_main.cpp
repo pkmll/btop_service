@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <filesystem>
 #include <cstdint>
 #include <csignal>
 #include <iostream>
@@ -51,7 +52,8 @@ namespace {
 			<< "  --version            Show version\n\n"
 			<< "Endpoint authentication:\n"
 			<< "  Wildcard/public listen addresses require an API key automatically.\n"
-			<< "  The key can also be supplied with BTOP_SERVICE_API_KEY.\n"
+			<< "  Key precedence: --api-key, BTOP_SERVICE_API_KEY, then .env\n"
+			<< "  beside the executable (BTOP_SERVICE_API_KEY=...).\n"
 			<< "  Use Authorization: Bearer <key> or X-API-Key: <key>.\n\n"
 			<< "Endpoints:\n"
 			<< "  GET /health\n"
@@ -67,6 +69,34 @@ namespace {
 			throw std::runtime_error("Invalid value for " + std::string(option) + ": " + std::string(value));
 		}
 		return number;
+	}
+
+	void load_api_key_from_executable_env(std::string& api_key) {
+		std::error_code error;
+		const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+		if (error) throw std::runtime_error("Could not locate the executable for .env lookup: " + error.message());
+
+		const auto env_file = executable.parent_path() / ".env";
+		if (not std::filesystem::exists(env_file, error)) {
+			if (error) throw std::runtime_error("Could not inspect .env: " + error.message());
+			return;
+		}
+
+		const auto file_key = Service::load_dotenv_api_key(env_file);
+		if (not file_key.has_value()) return;
+		api_key = *file_key;
+
+		const auto permissions = std::filesystem::status(env_file, error).permissions();
+		if (not error) {
+			constexpr auto insecure = std::filesystem::perms::group_read
+				| std::filesystem::perms::group_write
+				| std::filesystem::perms::others_read
+				| std::filesystem::perms::others_write;
+			if ((permissions & insecure) != std::filesystem::perms::none) {
+				std::cerr << "btop_service: warning: .env is readable by group or others; run chmod 600 "
+					<< env_file.string() << '\n';
+			}
+		}
 	}
 
 	struct MetricsCache {
@@ -152,9 +182,6 @@ namespace {
 int main(int argc, char** argv) {
 	Options options;
 	try {
-		if (const char* environment_key = std::getenv("BTOP_SERVICE_API_KEY"); environment_key != nullptr) {
-			options.api_key = environment_key;
-		}
 		for (int index = 1; index < argc; ++index) {
 			const std::string_view argument(argv[index]);
 			auto next_value = [&]() -> std::string_view {
@@ -191,8 +218,18 @@ int main(int argc, char** argv) {
 			}
 		}
 
+		if (options.api_key.empty()) {
+			if (const char* environment_key = std::getenv("BTOP_SERVICE_API_KEY");
+				environment_key != nullptr and *environment_key != '\0') {
+				options.api_key = environment_key;
+			}
+			else {
+				load_api_key_from_executable_env(options.api_key);
+			}
+		}
+
 		if (not options.api_key.empty()) {
-			if (options.api_key.size() < 16) throw std::runtime_error("--api-key/BTOP_SERVICE_API_KEY must contain at least 16 characters");
+			if (options.api_key.size() < 16) throw std::runtime_error("API key from --api-key, BTOP_SERVICE_API_KEY, or .env must contain at least 16 characters");
 			if (std::any_of(options.api_key.begin(), options.api_key.end(), [](unsigned char character) {
 				return character <= 0x20 or character == 0x7f;
 			})) {
@@ -204,7 +241,7 @@ int main(int argc, char** argv) {
 		options.authentication_enabled = host_requires_key or options.require_api_key or not options.api_key.empty();
 		if ((host_requires_key or options.require_api_key) and options.api_key.empty()) {
 			throw std::runtime_error("API key required for listen address " + options.host
-				+ "; set --api-key or BTOP_SERVICE_API_KEY");
+				+ "; set --api-key, BTOP_SERVICE_API_KEY, or .env beside the executable");
 		}
 
 		std::signal(SIGINT, request_stop);

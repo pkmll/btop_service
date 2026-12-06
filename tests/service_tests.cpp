@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -87,6 +88,33 @@ namespace {
 		expect(not Service::secure_equals("short", "longer"), "secure equals length mismatch");
 	}
 
+	void test_dotenv() {
+		expect(not Service::parse_dotenv_api_key("").has_value(), "empty dotenv");
+		expect(not Service::parse_dotenv_api_key("OTHER=value\n").has_value(), "irrelevant dotenv key");
+		expect(Service::parse_dotenv_api_key("BTOP_SERVICE_API_KEY=dotenv-key-123456\n").value() == "dotenv-key-123456", "plain dotenv key");
+		expect(Service::parse_dotenv_api_key("OTHER=value\nBTOP_SERVICE_API_KEY=dotenv-key-123456").value() == "dotenv-key-123456", "dotenv key on final line without newline");
+		expect(Service::parse_dotenv_api_key("export BTOP_SERVICE_API_KEY = 'dotenv-key-123456'\r\n").value() == "dotenv-key-123456", "exported quoted dotenv key");
+		expect(Service::parse_dotenv_api_key("\xEF\xBB\xBF# comment\nBTOP_SERVICE_API_KEY=\"dotenv-key-123456\"\n").value() == "dotenv-key-123456", "dotenv BOM and comment");
+
+		bool threw = false;
+		try {
+			(void) Service::parse_dotenv_api_key("BTOP_SERVICE_API_KEY=first-key-123456\nBTOP_SERVICE_API_KEY=second-key-123456\n");
+		}
+		catch (const std::runtime_error&) {
+			threw = true;
+		}
+		expect(threw, "duplicate dotenv key rejected");
+
+		threw = false;
+		try {
+			(void) Service::parse_dotenv_api_key("BTOP_SERVICE_API_KEY=\"unterminated\n");
+		}
+		catch (const std::runtime_error&) {
+			threw = true;
+		}
+		expect(threw, "mismatched dotenv quotes rejected");
+	}
+
 	void test_json_strings() {
 		expect(Service::json_string("plain") == "\"plain\"", "plain JSON string");
 		expect(Service::json_string("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\"", "escaped JSON characters");
@@ -100,6 +128,7 @@ int main() {
 	test_request_parsing();
 	test_response_building();
 	test_security();
+	test_dotenv();
 	test_json_strings();
 	if (failures != 0) {
 		std::cerr << failures << " test(s) failed\n";
