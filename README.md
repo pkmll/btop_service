@@ -137,6 +137,119 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 如果文件对组或其他用户可读，服务会输出警告。`.env` 已被加入
 `.gitignore`，不要提交真实 Key。
 
+## 开机自启（systemd）
+
+### 自动安装
+
+发布包中提供 `install.sh`，默认安装到 `/opt/btop_service`，生成
+systemd 服务并立即启用：
+
+```bash
+sudo ./install.sh
+```
+
+默认配置：
+
+- 监听：`0.0.0.0:8080`
+- 采样间隔：`2000` 毫秒
+- 安装目录：`/opt/btop_service`
+- 配置文件：`/opt/btop_service/.env`
+- 服务名：`btop_service.service`
+
+安装脚本会在 `.env` 不存在时自动生成随机 API Key；已有的
+`/opt/btop_service/.env` 不会被覆盖。服务单元默认以 `root` 运行，以便读取
+完整系统指标；如果已有手动启动的 `btop_service` 占用同一端口，请先停止它。
+
+常用参数：
+
+```text
+--host <address>      监听地址
+--port <port>         监听端口
+--interval <ms>       采样间隔
+--install-dir <dir>   安装目录
+--no-key              不创建 .env，仅适用于本机/私网地址
+--no-start            只安装服务，不立即启动
+--dry-run             只显示计划，不修改系统
+```
+
+例如只允许本机访问且不要求 Key：
+
+```bash
+sudo ./install.sh --host 127.0.0.1 --no-key
+```
+
+查看生成的 Key：
+
+```bash
+sudo sed -n 's/^BTOP_SERVICE_API_KEY=//p' /opt/btop_service/.env
+```
+
+修改 `.env` 后重启服务：
+
+```bash
+sudo systemctl restart btop_service.service
+```
+
+如果系统没有运行 systemd，安装脚本会保留文件但不启动服务，稍后可执行：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now btop_service.service
+```
+
+### 手动配置（复制粘贴）
+
+不使用 `install.sh` 时，可以在发布包目录执行：
+
+```bash
+# 1. 安装程序、配置示例和文档
+sudo install -d -m 0755 /opt/btop_service
+sudo install -m 0755 btop_service generate-env.sh /opt/btop_service/
+sudo install -m 0644 .env.example LICENSE NOTICE README.md README.en.md \
+  THIRD_PARTY_NOTICES.md /opt/btop_service/
+
+# 2. 生成随机 API Key（或改用 .env.example 手动编辑）
+sudo sh -c 'cd /opt/btop_service && ./generate-env.sh'
+
+# 3. 创建 systemd 服务
+sudo tee /etc/systemd/system/btop_service.service >/dev/null <<'EOF'
+[Unit]
+Description=btop_service HTTP resource monitor
+Documentation=https://gitcode.com/pkmll/btop_service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/btop_service
+ExecStart=/opt/btop_service/btop_service --host 0.0.0.0 --port 8080 --interval 2000
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# 4. 启用并立即启动
+sudo systemctl daemon-reload
+sudo systemctl enable --now btop_service.service
+```
+
+服务管理：
+
+```bash
+sudo systemctl status btop_service.service --no-pager
+sudo journalctl -u btop_service.service -f
+sudo systemctl restart btop_service.service
+sudo systemctl disable --now btop_service.service
+```
+
 ## API
 
 ### `GET /health`

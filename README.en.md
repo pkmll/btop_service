@@ -138,6 +138,121 @@ Duplicate `BTOP_SERVICE_API_KEY` entries cause startup to fail. Set
 `chmod 600 .env`; the service warns if the file is readable by group or other
 users. `.env` is ignored by Git, so never commit a real key.
 
+## Start at boot (systemd)
+
+### Automated installation
+
+The release archive includes `install.sh`. By default it installs to
+`/opt/btop_service`, creates a systemd unit, and starts the service:
+
+```bash
+sudo ./install.sh
+```
+
+Defaults:
+
+- Listen address: `0.0.0.0:8080`
+- Sampling interval: `2000` ms
+- Install directory: `/opt/btop_service`
+- Configuration: `/opt/btop_service/.env`
+- Service: `btop_service.service`
+
+If `.env` does not exist, the installer generates a random API key. An existing
+`/opt/btop_service/.env` is preserved. The service unit runs as `root` by default
+so it can read complete system metrics. Stop any manually started `btop_service`
+that already occupies the same port before installing.
+
+Common options:
+
+```text
+--host <address>      Listen address
+--port <port>         Listen port
+--interval <ms>       Sampling interval
+--install-dir <dir>   Install directory
+--no-key              Do not create .env; use only for loopback/private hosts
+--no-start            Install without starting the service
+--dry-run             Print the plan without changing files
+```
+
+Example for loopback-only access without a key:
+
+```bash
+sudo ./install.sh --host 127.0.0.1 --no-key
+```
+
+Show the generated key:
+
+```bash
+sudo sed -n 's/^BTOP_SERVICE_API_KEY=//p' /opt/btop_service/.env
+```
+
+After editing `.env`, restart the service:
+
+```bash
+sudo systemctl restart btop_service.service
+```
+
+If systemd is not running, the installer leaves the files installed but does not
+start the service. Later run:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now btop_service.service
+```
+
+### Manual configuration (copy and paste)
+
+Without `install.sh`, run these commands from the release directory:
+
+```bash
+# 1. Install the program, example configuration, and documentation.
+sudo install -d -m 0755 /opt/btop_service
+sudo install -m 0755 btop_service generate-env.sh /opt/btop_service/
+sudo install -m 0644 .env.example LICENSE NOTICE README.md README.en.md \
+  THIRD_PARTY_NOTICES.md /opt/btop_service/
+
+# 2. Generate a random API key (or edit .env.example manually).
+sudo sh -c 'cd /opt/btop_service && ./generate-env.sh'
+
+# 3. Create the systemd unit.
+sudo tee /etc/systemd/system/btop_service.service >/dev/null <<'EOF'
+[Unit]
+Description=btop_service HTTP resource monitor
+Documentation=https://gitcode.com/pkmll/btop_service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/btop_service
+ExecStart=/opt/btop_service/btop_service --host 0.0.0.0 --port 8080 --interval 2000
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# 4. Enable and start it now.
+sudo systemctl daemon-reload
+sudo systemctl enable --now btop_service.service
+```
+
+Service management:
+
+```bash
+sudo systemctl status btop_service.service --no-pager
+sudo journalctl -u btop_service.service -f
+sudo systemctl restart btop_service.service
+sudo systemctl disable --now btop_service.service
+```
+
 ## API
 
 ### `GET /health`
