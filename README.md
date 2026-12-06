@@ -141,8 +141,8 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 
 ### 自动安装
 
-发布包中提供 `install.sh`，默认安装到 `/opt/btop_service`，生成
-systemd 服务并立即启用：
+仓库中提供 `install.sh`；重新打包时它会与二进制放在同一目录。脚本默认安装到
+`/opt/btop_service`，生成 systemd 服务并立即启用：
 
 ```bash
 sudo ./install.sh

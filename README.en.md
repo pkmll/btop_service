@@ -142,8 +142,9 @@ users. `.env` is ignored by Git, so never commit a real key.
 
 ### Automated installation
 
-The release archive includes `install.sh`. By default it installs to
-`/opt/btop_service`, creates a systemd unit, and starts the service:
+The repository includes `install.sh`; newly built release archives place it beside
+the binary. By default it installs to `/opt/btop_service`, creates a systemd unit,
+and starts the service:
 
 ```bash
 sudo ./install.sh
