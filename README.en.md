@@ -46,6 +46,35 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBTOP_GPU=OFF
 cmake --build build -j"$(nproc)"
 ```
 
+### Prebuilt package compatibility
+
+The amd64 archive attached to the release is built on **Ubuntu 24.04** and its
+filename includes `ubuntu24.04`. It requires:
+
+- `GLIBC_2.38` or newer
+- `GLIBCXX_3.4.32` or newer
+
+It cannot run directly on Debian 12 (glibc 2.36) or other older systems.
+
+### Other Linux distributions: build from source
+
+Use the distribution's native compiler toolchain to build from source, then run
+the installer from the source tree:
+
+```bash
+git clone https://gitcode.com/pkmll/btop_service.git
+cd btop_service
+
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DBTOP_GPU=ON
+cmake --build build-release -j"$(nproc)"
+ctest --test-dir build-release --output-on-failure
+
+sudo sh ./install.sh
+```
+
+A source-built binary depends only on the host distribution's glibc and
+libstdc++ ABI, so it can be moved to machines with the same ABI environment.
+
 ## Run
 
 ```bash
@@ -148,8 +177,8 @@ installer with `sh` so it also works when the download filesystem is mounted
 `noexec`:
 
 ```bash
-tar -xzf btop_service-1.4.7-linux-amd64.tar.gz
-cd btop_service-1.4.7-linux-amd64
+tar -xzf btop_service-1.4.7-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.7-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 

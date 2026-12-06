@@ -154,6 +154,13 @@ for document in LICENSE NOTICE README.md README.en.md THIRD_PARTY_NOTICES.md; do
     install -m 0644 "$script_dir/$document" "$install_dir/$document"
 done
 
+if ! binary_probe=$("$install_dir/btop_service" --version 2>&1); then
+    printf 'The installed binary cannot run on this system:\n%s\n' "$binary_probe" >&2
+    printf 'The prebuilt release is for Ubuntu 24.04 (glibc 2.38+).\n' >&2
+    printf 'For Debian or other distributions, build from source and run this installer again.\n' >&2
+    exit 1
+fi
+
 if [ -f "$install_dir/.env" ]; then
     printf 'Preserving existing %s/.env\n' "$install_dir"
 elif [ "$generate_key" -eq 1 ]; then
@@ -207,6 +214,14 @@ elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl enable btop_service.service
     if ! systemctl restart btop_service.service; then
         printf 'Service failed to start. Check: sudo journalctl -u btop_service.service -e\n' >&2
+        exit 1
+    fi
+    sleep 1
+    if ! systemctl is-active --quiet btop_service.service; then
+        printf 'Service did not stay running. Check the output below.\n' >&2
+        systemctl stop btop_service.service >/dev/null 2>&1 || true
+        systemctl status btop_service.service --no-pager -l || true
+        journalctl -u btop_service.service -n 30 --no-pager || true
         exit 1
     fi
     printf 'Service enabled and started.\n'

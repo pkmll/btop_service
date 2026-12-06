@@ -45,6 +45,34 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBTOP_GPU=OFF
 cmake --build build -j"$(nproc)"
 ```
 
+### 预编译包适用范围
+
+Release 中的 amd64 预编译包在 **Ubuntu 24.04** 上构建，文件名带有
+`ubuntu24.04`，依赖：
+
+- `GLIBC_2.38` 或更高版本
+- `GLIBCXX_3.4.32` 或更高版本
+
+它不能直接在 Debian 12（glibc 2.36）等较旧系统上运行。
+
+### 其他 Linux 发行版：源码编译
+
+其他发行版请使用系统自带的编译工具链从源码构建，然后在源码目录运行安装器：
+
+```bash
+git clone https://gitcode.com/pkmll/btop_service.git
+cd btop_service
+
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DBTOP_GPU=ON
+cmake --build build-release -j"$(nproc)"
+ctest --test-dir build-release --output-on-failure
+
+sudo sh ./install.sh
+```
+
+源码构建后的二进制只依赖当前发行版的 glibc/libstdc++，可以迁移到同一
+发行版和 ABI 环境的其他机器。
+
 ## 运行
 
 ```bash
@@ -146,8 +174,8 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 `Permission denied`：
 
 ```bash
-tar -xzf btop_service-1.4.7-linux-amd64.tar.gz
-cd btop_service-1.4.7-linux-amd64
+tar -xzf btop_service-1.4.7-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.7-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 
