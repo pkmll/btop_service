@@ -142,13 +142,19 @@ users. `.env` is ignored by Git, so never commit a real key.
 
 ### Automated installation
 
-The repository includes `install.sh`; newly built release archives place it beside
-the binary. By default it installs to `/opt/btop_service`, creates a systemd unit,
-and starts the service:
+The repository includes `install.sh`; release archives place all files inside a
+top-level directory. Extract the archive, enter that directory, and run the
+installer with `sh` so it also works when the download filesystem is mounted
+`noexec`:
 
 ```bash
-sudo ./install.sh
+tar -xzf btop_service-1.4.7-linux-amd64.tar.gz
+cd btop_service-1.4.7-linux-amd64
+sudo sh ./install.sh
 ```
+
+By default it installs to `/opt/btop_service`, creates a systemd unit, and starts
+the service.
 
 The installed `/opt/btop_service/uninstall.sh` can be used for removal. Defaults:
 
@@ -178,7 +184,7 @@ Common options:
 Example for loopback-only access without a key:
 
 ```bash
-sudo ./install.sh --host 127.0.0.1 --no-key
+sudo sh ./install.sh --host 127.0.0.1 --no-key
 ```
 
 Show the generated key:
@@ -203,7 +209,7 @@ sudo systemctl enable --now btop_service.service
 
 ### Manual configuration (copy and paste)
 
-Without `install.sh`, run these commands from the release directory:
+Without `install.sh`, run these commands from the extracted release directory:
 
 ```bash
 # 1. Install the program, example configuration, and documentation.

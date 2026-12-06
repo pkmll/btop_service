@@ -6,7 +6,7 @@ set -eu
 
 usage() {
     cat <<'EOF'
-Usage: sudo ./uninstall.sh [options]
+Usage: sudo sh ./uninstall.sh [options]
 
 Stop and remove the btop_service systemd service and installed program files.
 The .env file is preserved by default.
@@ -71,7 +71,7 @@ fi
 
 if [ "$(id -u)" -ne 0 ]; then
     if [ "$service_dir" = "/etc/systemd/system" ] || [ -d /run/systemd/system ]; then
-        printf 'Run this uninstaller as root (for example: sudo ./uninstall.sh).\n' >&2
+        printf 'Run this uninstaller as root (for example: sudo sh ./uninstall.sh).\n' >&2
         exit 1
     fi
 fi

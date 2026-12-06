@@ -6,7 +6,7 @@ set -eu
 
 usage() {
     cat <<'EOF'
-Usage: sudo ./install.sh [options]
+Usage: sudo sh ./install.sh [options]
 
 Install btop_service and a systemd service.
 
@@ -136,7 +136,7 @@ fi
 
 if [ "$(id -u)" -ne 0 ]; then
     if [ "$start_service" -eq 1 ]; then
-        printf 'Run this installer as root (for example: sudo ./install.sh).\n' >&2
+        printf 'Run this installer as root (for example: sudo sh ./install.sh).\n' >&2
         exit 1
     fi
     if [ "$service_dir" = "/etc/systemd/system" ]; then

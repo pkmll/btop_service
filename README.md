@@ -141,12 +141,17 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 
 ### 自动安装
 
-仓库中提供 `install.sh`；重新打包时它会与二进制放在同一目录。脚本默认安装到
-`/opt/btop_service`，生成 systemd 服务并立即启用：
+仓库中提供 `install.sh`；发布包会把所有文件放在单独目录中。解压后进入该目录，
+用 `sh` 运行安装脚本，这样即使下载目录挂载为 `noexec` 也不会出现
+`Permission denied`：
 
 ```bash
-sudo ./install.sh
+tar -xzf btop_service-1.4.7-linux-amd64.tar.gz
+cd btop_service-1.4.7-linux-amd64
+sudo sh ./install.sh
 ```
+
+脚本默认安装到 `/opt/btop_service`，生成 systemd 服务并立即启用。
 
 安装后可以直接使用 `/opt/btop_service/uninstall.sh` 卸载。默认配置：
 
@@ -175,7 +180,7 @@ sudo ./install.sh
 例如只允许本机访问且不要求 Key：
 
 ```bash
-sudo ./install.sh --host 127.0.0.1 --no-key
+sudo sh ./install.sh --host 127.0.0.1 --no-key
 ```
 
 查看生成的 Key：
@@ -199,7 +204,7 @@ sudo systemctl enable --now btop_service.service
 
 ### 手动配置（复制粘贴）
 
-不使用 `install.sh` 时，可以在发布包目录执行：
+不使用 `install.sh` 时，进入解压后的发布包目录执行：
 
 ```bash
 # 1. 安装程序、配置示例和文档
