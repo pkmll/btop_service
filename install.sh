@@ -105,11 +105,11 @@ if [ "$generate_key" -eq 0 ]; then
 fi
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ -x "$script_dir/btop_service" ]; then
+if [ -f "$script_dir/btop_service" ]; then
     source_binary="$script_dir/btop_service"
-elif [ -x "$script_dir/build-release/btop_service" ]; then
+elif [ -f "$script_dir/build-release/btop_service" ]; then
     source_binary="$script_dir/build-release/btop_service"
-elif [ -x "$script_dir/build/btop_service" ]; then
+elif [ -f "$script_dir/build/btop_service" ]; then
     source_binary="$script_dir/build/btop_service"
 else
     printf 'Cannot find btop_service in %s, build-release/, or build/.\n' "$script_dir" >&2
