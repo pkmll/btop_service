@@ -1073,7 +1073,7 @@ namespace Cpu {
 		return watts;
 	}
 
-    static constexpr auto to_int(std::string_view view) {
+    static auto to_int(std::string_view view) {
         std::uint32_t value {};
         std::from_chars(view.data(), view.data() + view.size(), value);
         return value;
