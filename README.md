@@ -1,3 +1,115 @@
 # btop_service
 
-Independent Linux-only, read-only HTTP JSON resource monitoring service based on btop (Apache-2.0).
+[简体中文](README.md) | [English](README.en.md)
+
+`btop_service` 是 [btop](https://github.com/aristocratos/btop) 的独立 Linux 分支。
+它将交互式终端界面替换为只读 HTTP JSON 监控服务。
+
+> `btop_service` 与 btop 项目及其维护者没有隶属关系，也未获得其官方认可。
+> 使用 btop 名称仅用于说明本项目来源。
+
+## 功能
+
+- 只读 HTTP JSON API
+- CPU 使用率、每核心使用率、平均负载、频率、温度和功耗
+- 内存、交换分区和挂载磁盘使用情况
+- 各网络接口的地址、吞吐量和累计流量
+- 进程列表，包含 PID、用户、命令行、CPU、内存、线程数和状态
+- 可选的 NVIDIA、AMD 和 Intel GPU 采集
+- 后台定时采样并缓存响应
+- 收到 `SIGINT` 或 `SIGTERM` 时优雅退出
+
+## 环境要求
+
+- Linux
+- CMake 3.25 或更高版本
+- 通过项目检查的 C++23 编译器
+- POSIX 线程
+
+GPU 支持默认启用。NVML、ROCm SMI 等厂商库会在可用时动态加载，
+因此构建时不需要安装这些库。
+
+## 构建
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+ctest --test-dir build --output-on-failure
+```
+
+构建不包含 GPU 采集的版本：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBTOP_GPU=OFF
+cmake --build build -j"$(nproc)"
+```
+
+## 运行
+
+```bash
+./build/btop_service
+```
+
+默认值：
+
+- 监听地址：`127.0.0.1`
+- 端口：`8080`
+- 采样间隔：`2000` 毫秒
+
+参数：
+
+```text
+--host <address>     监听地址
+--port <port>        监听端口，1-65535
+--interval <ms>      采样间隔，>= 100
+--help               显示帮助
+--version            显示版本
+```
+
+示例：
+
+```bash
+./build/btop_service --host 0.0.0.0 --port 8080 --interval 2000
+```
+
+## API
+
+### `GET /health`
+
+```bash
+curl -s http://127.0.0.1:8080/health
+```
+
+### `GET /api/v1/metrics`
+
+接口返回紧凑 JSON，格式化应由客户端完成：
+
+```bash
+curl -s http://127.0.0.1:8080/api/v1/metrics | jq .
+```
+
+响应包含 `cpu`、`memory`、`disks`、`network`、`processes` 和 `gpus`
+等部分。平台或设备无法提供的值会表示为 `null` 或空数组。
+
+## 安全
+
+默认只监听回环地址。服务不提供身份验证或 TLS，监控响应中会包含
+进程命令行、用户名、网络地址以及其他主机信息。
+
+不要将服务直接暴露在不可信网络中。如果需要远程访问，请将其置于
+防火墙、带身份验证的反向代理或私有覆盖网络之后。
+
+## 项目状态
+
+本仓库只包含 Linux 服务实现。上游 btop 的 TUI、非 Linux 采集器、
+主题、桌面资源和相关文档不属于本分支。
+
+## 许可证
+
+本项目使用 Apache License 2.0 授权，详见 [`LICENSE`](LICENSE)。
+
+上游署名和修改说明见 [`NOTICE`](NOTICE)，第三方组件声明见
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+Apache-2.0 不授予商标权。使用本项目的名称或品牌前，请阅读上述
+来源说明和免责声明。

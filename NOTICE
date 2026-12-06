@@ -1,0 +1,22 @@
+btop_service
+Copyright 2026 btop_service contributors
+
+This product is based on btop:
+
+  btop
+  Copyright 2021 Aristocratos (jakob@qvantnet.com)
+  https://github.com/aristocratos/btop
+  Licensed under the Apache License, Version 2.0.
+
+btop_service is an independent fork and is not affiliated with or endorsed by
+the btop project or its maintainers.
+
+The fork converts btop into a Linux-only, read-only HTTP JSON monitoring
+service. Changes include removing the terminal interface and unused platform
+collectors; adding the HTTP service, JSON serialization, runtime adaptation, and
+tests; adapting the build for a headless service; adding GCC 13 compatibility
+changes; guarding GPU aggregation when no GPU is available; and silencing an
+expected Intel GPU probe failure when the DRM sysfs directory is absent.
+
+Third-party component attributions and license texts are provided in
+THIRD_PARTY_NOTICES.md and in the individual source files.
