@@ -45,12 +45,24 @@ namespace {
 		expect(response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"), "response status line");
 		expect(response.contains("Content-Type: application/json; charset=utf-8\r\n"), "response content type");
 		expect(response.contains("Content-Length: 14\r\n"), "response content length");
-		expect(response.contains("Allow: GET\r\n"), "response allow header");
+		expect(response.contains("Allow: GET, OPTIONS\r\n"), "response allow header");
 		expect(response.ends_with("\r\n\r\n{\"error\":\"no\"}"), "response body");
 
 		const auto unauthorized = Service::build_http_response({401, R"({"error":"unauthorized"})"});
 		expect(unauthorized.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "unauthorized status");
 		expect(unauthorized.contains("WWW-Authenticate: Bearer realm=\"btop_service\"\r\n"), "unauthorized challenge");
+		expect(unauthorized.contains("Access-Control-Allow-Origin: *\r\n"), "CORS on unauthorized response");
+
+		const auto cors = Service::build_http_response({200, "{}"});
+		expect(cors.contains("Access-Control-Allow-Origin: *\r\n"), "CORS origin header");
+		expect(cors.contains("Access-Control-Allow-Methods: GET, OPTIONS\r\n"), "CORS methods header");
+		expect(cors.contains("Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type\r\n"), "CORS headers list");
+		expect(cors.contains("Access-Control-Max-Age: 86400\r\n"), "CORS max age header");
+
+		const auto preflight = Service::build_http_response({204, {}});
+		expect(preflight.starts_with("HTTP/1.1 204 No Content\r\n"), "preflight status");
+		expect(preflight.contains("Content-Length: 0\r\n"), "preflight empty body");
+		expect(preflight.contains("Access-Control-Allow-Origin: *\r\n"), "preflight CORS origin");
 	}
 
 	void test_security() {

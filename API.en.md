@@ -25,6 +25,24 @@ X-API-Key: <key>
 
 See the project README for key sources and the automatic authentication policy.
 
+Every response includes these CORS headers:
+
+```http
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: GET, OPTIONS
+Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type
+Access-Control-Max-Age: 86400
+```
+
+Browsers send an OPTIONS preflight for requests carrying `Authorization` or
+`X-API-Key`. Preflight does not require an API key and returns
+`204 No Content` with an empty body. The actual GET request is still validated
+according to the listen-address and API key policy.
+
+Cookies are not used and `Access-Control-Allow-Credentials` is not set. Because
+any Origin is allowed, a loopback/LAN service without an API key can be read by
+any web page. Enable an API key or restrict network access in production.
+
 ## `GET /health`
 
 ```bash

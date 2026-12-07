@@ -64,6 +64,7 @@ namespace Service {
 		[[nodiscard]] auto status_text(int status) -> std::string_view {
 			switch (status) {
 				case 200: return "OK";
+				case 204: return "No Content";
 				case 400: return "Bad Request";
 				case 401: return "Unauthorized";
 				case 404: return "Not Found";
@@ -206,9 +207,13 @@ namespace Service {
 			+ "\r\nContent-Type: application/json; charset=utf-8"
 			+ "\r\nContent-Length: " + std::to_string(response.body.size())
 			+ "\r\nCache-Control: no-store"
-			+ "\r\nX-Content-Type-Options: nosniff";
+			+ "\r\nX-Content-Type-Options: nosniff"
+			+ "\r\nAccess-Control-Allow-Origin: *"
+			+ "\r\nAccess-Control-Allow-Methods: GET, OPTIONS"
+			+ "\r\nAccess-Control-Allow-Headers: Authorization, X-API-Key, Content-Type"
+			+ "\r\nAccess-Control-Max-Age: 86400";
 		if (response.status == 401) output += "\r\nWWW-Authenticate: Bearer realm=\"btop_service\"";
-		if (response.status == 405) output += "\r\nAllow: GET";
+		if (response.status == 405) output += "\r\nAllow: GET, OPTIONS";
 		output += "\r\nConnection: close\r\n\r\n";
 		output += response.body;
 		return output;

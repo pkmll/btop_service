@@ -13,6 +13,7 @@ monitoring service.
 
 - Read-only HTTP JSON API
 - Optional API key authentication, enforced for wildcard or public listen addresses
+- CORS access with any Origin allowed for JSON responses
 - CPU usage, per-core usage, load average, frequency, temperature, and power
 - Memory, swap, and mounted disk usage
 - Per-interface network addresses, throughput, and totals
@@ -420,6 +421,10 @@ The service does not provide TLS. Metrics responses include process command
 lines, usernames, network addresses, and other host details. Do not expose the
 service directly to an untrusted network. For remote access, use a firewall,
 a TLS-terminating reverse proxy, or a private overlay network.
+
+CORS is enabled with `Access-Control-Allow-Origin: *`. When the service runs on
+loopback/LAN without an API key, any web page can read its responses. Enable an
+API key or restrict network access if that is not desired.
 
 ## Project status
 

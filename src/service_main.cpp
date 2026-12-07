@@ -150,6 +150,7 @@ namespace {
 		});
 
 		const auto handler = [&cache, &options](const Service::HttpRequest& request) -> Service::HttpResponse {
+			if (request.method == "OPTIONS") return {204, {}};
 			if (options.authentication_enabled) {
 				const auto provided_key = Service::extract_api_key(request);
 				if (not provided_key.has_value() or not Service::secure_equals(*provided_key, options.api_key)) {

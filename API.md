@@ -24,6 +24,23 @@ X-API-Key: <key>
 
 Key 的来源和启用规则见项目 README。
 
+所有响应都包含以下跨域头：
+
+```http
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: GET, OPTIONS
+Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type
+Access-Control-Max-Age: 86400
+```
+
+浏览器会对带 `Authorization` 或 `X-API-Key` 的请求发送 OPTIONS 预检。预检
+不需要 API Key，返回 `204 No Content`，且没有响应体。真正的 GET 请求仍然
+按照监听地址和 API Key 策略进行验证。
+
+CORS 不允许携带 Cookie，也没有设置 `Access-Control-Allow-Credentials`。
+由于允许任意 Origin，免 Key 的本机/LAN 服务可被任意网页读取；生产环境应
+启用 API Key 或限制网络访问。
+
 ## `GET /health`
 
 ```bash
