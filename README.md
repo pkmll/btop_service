@@ -12,7 +12,7 @@
 
 - 只读 HTTP JSON API
 - 可选 API Key 验证；通配或公网监听地址强制启用
-- CORS 跨域访问；所有 JSON 响应允许任意 Origin
+- CORS 跨域访问；默认允许任意 Origin，可用 `--cors <origin>` 收紧或 `--cors none` 关闭
 - CPU 使用率、每核心使用率、平均负载、频率、温度和功耗
 - 内存、交换分区和挂载磁盘使用情况
 - 各网络接口的地址、吞吐量和累计流量
@@ -111,6 +111,7 @@ sudo sh ./install.sh
 - 端口：`8080`
 - 采样间隔：`2000` 毫秒
 - API Key：回环和私网地址默认不要求；`0.0.0.0`、`::` 和公网地址强制要求
+- CORS：默认 `*`；`--cors none` 关闭，`--cors <origin>` 只允许一个精确来源
 
 参数：
 
@@ -120,6 +121,7 @@ sudo sh ./install.sh
 --interval <ms>      采样间隔，>= 100
 --api-key <key>      设置访问 Key，至少 16 个字符
 --require-api-key    即使监听本机/局域网也要求 Key
+--cors <origin>      CORS：'*'（默认）、'none' 或单个允许来源
 --help               显示帮助
 --version            显示版本
 ```
@@ -226,6 +228,7 @@ sudo sh ./install.sh
 --port <port>         监听端口
 --interval <ms>       采样间隔
 --install-dir <dir>   安装目录
+--cors <origin>       CORS：'*'（默认）、'none' 或单个允许来源
 --no-key              不创建 .env，仅适用于本机/私网地址
 --no-start            只安装服务，不立即启动
 --dry-run             只显示计划，不修改系统
@@ -235,6 +238,18 @@ sudo sh ./install.sh
 
 ```bash
 sudo sh ./install.sh --host 127.0.0.1 --no-key
+```
+
+只允许一个前端来源：
+
+```bash
+sudo sh ./install.sh --cors https://frontend.example
+```
+
+关闭跨域访问：
+
+```bash
+sudo sh ./install.sh --cors none
 ```
 
 查看生成的 Key：
@@ -411,9 +426,10 @@ curl -H "X-API-Key: $BTOP_SERVICE_API_KEY" \
 主机信息，不要将服务直接暴露在不可信网络中。远程访问时请配合防火墙、
 TLS 终止反向代理或私有覆盖网络。
 
-服务启用 CORS（`Access-Control-Allow-Origin: *`）。在本机/局域网免 Key
-模式下，任意网页都可以读取该服务的响应；如不希望如此，请启用 API Key
-或通过网络访问控制限制服务。
+默认 CORS 允许任意 Origin（`*`）。在本机/局域网免 Key 模式下，任意网页
+都可以读取该服务的响应；启动时服务会输出警告。可通过 `--cors none` 关闭，
+或用 `--cors https://frontend.example` 只允许一个精确来源。白名单模式不会
+向陌生 Origin 发送任何 `Access-Control-Allow-*` 头。
 
 ## 项目状态
 

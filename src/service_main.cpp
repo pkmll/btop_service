@@ -36,6 +36,7 @@ namespace {
 		std::string api_key;
 		bool require_api_key = false;
 		bool authentication_enabled = false;
+		Service::CorsPolicy cors;
 	};
 
 	void print_help() {
@@ -48,6 +49,7 @@ namespace {
 			<< "  --interval <ms>      Sampling interval, >= 100 (default: 2000)\n"
 			<< "  --api-key <key>      Require this API key, at least 16 chars\n"
 			<< "  --require-api-key    Require an API key even on loopback/private hosts\n"
+			<< "  --cors <origin>      CORS: '*' (default), 'none', or one allowed origin\n"
 			<< "  --help               Show this help\n"
 			<< "  --version            Show version\n\n"
 			<< "Endpoint authentication:\n"
@@ -167,10 +169,18 @@ namespace {
 			return {200, cache.body};
 		};
 
+		if (options.cors.mode == Service::CorsMode::Wildcard and not options.authentication_enabled) {
+			std::cerr << "btop_service: warning: wildcard CORS without an API key allows any web page "
+				"to read this service; use --cors none or --cors <origin> to restrict access.\n";
+		}
+		const auto cors_description = options.cors.mode == Service::CorsMode::Disabled
+			? std::string("disabled")
+			: (options.cors.mode == Service::CorsMode::Wildcard ? std::string("*") : options.cors.origin);
 		std::cout << "btop_service listening on " << options.host << ':' << options.port
 			<< ", sampling every " << options.interval.count() << " ms"
-			<< (options.authentication_enabled ? ", API key required" : ", no API key") << std::endl;
-		Service::serve(options.host, options.port, stopping, handler);
+			<< (options.authentication_enabled ? ", API key required" : ", no API key")
+			<< ", CORS: " << cors_description << std::endl;
+		Service::serve(options.host, options.port, stopping, options.cors, handler);
 
 		sampler.request_stop();
 		sampler_condition.notify_all();
@@ -213,6 +223,9 @@ int main(int argc, char** argv) {
 			}
 			else if (argument == "--require-api-key") {
 				options.require_api_key = true;
+			}
+			else if (argument == "--cors") {
+				options.cors = Service::parse_cors_policy(next_value());
 			}
 			else {
 				throw std::runtime_error("Unknown option: " + std::string(argument));

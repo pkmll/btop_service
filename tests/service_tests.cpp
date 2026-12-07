@@ -23,7 +23,7 @@ namespace {
 		const auto request = Service::parse_http_request(
 			"GET /api/v1/metrics?details=true HTTP/1.1\r\n"
 			"Host: localhost\r\nAuthorization: Bearer test-token-123456\r\n"
-			"X-API-Key: fallback-key\r\n\r\n");
+			"X-API-Key: fallback-key\r\nOrigin: https://frontend.example\r\n\r\n");
 		expect(request.has_value(), "valid GET request");
 		if (request.has_value()) {
 			expect(request->method == "GET", "request method");
@@ -31,6 +31,7 @@ namespace {
 			expect(request->version == "HTTP/1.1", "request version");
 			expect(request->authorization == "Bearer test-token-123456", "authorization header");
 			expect(request->api_key == "fallback-key", "x-api-key header");
+			expect(request->origin == "https://frontend.example", "origin header");
 		}
 
 		expect(Service::parse_http_request("GET /health HTTP/1.0\r\n\r\n").has_value(), "HTTP/1.0 request");
@@ -46,23 +47,68 @@ namespace {
 		expect(response.contains("Content-Type: application/json; charset=utf-8\r\n"), "response content type");
 		expect(response.contains("Content-Length: 14\r\n"), "response content length");
 		expect(response.contains("Allow: GET, OPTIONS\r\n"), "response allow header");
+		expect(not response.contains("Access-Control-Allow-Origin:"), "no CORS by default");
 		expect(response.ends_with("\r\n\r\n{\"error\":\"no\"}"), "response body");
 
-		const auto unauthorized = Service::build_http_response({401, R"({"error":"unauthorized"})"});
+		const auto unauthorized = Service::build_http_response({401, R"({"error":"unauthorized"})"}, "https://frontend.example", true);
 		expect(unauthorized.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "unauthorized status");
 		expect(unauthorized.contains("WWW-Authenticate: Bearer realm=\"btop_service\"\r\n"), "unauthorized challenge");
-		expect(unauthorized.contains("Access-Control-Allow-Origin: *\r\n"), "CORS on unauthorized response");
+		expect(unauthorized.contains("Access-Control-Allow-Origin: https://frontend.example\r\n"), "exact CORS origin");
+		expect(unauthorized.contains("Vary: Origin\r\n"), "CORS vary header");
 
-		const auto cors = Service::build_http_response({200, "{}"});
-		expect(cors.contains("Access-Control-Allow-Origin: *\r\n"), "CORS origin header");
-		expect(cors.contains("Access-Control-Allow-Methods: GET, OPTIONS\r\n"), "CORS methods header");
-		expect(cors.contains("Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type\r\n"), "CORS headers list");
-		expect(cors.contains("Access-Control-Max-Age: 86400\r\n"), "CORS max age header");
+		const auto wildcard = Service::build_http_response({200, "{}"}, "*");
+		expect(wildcard.contains("Access-Control-Allow-Origin: *\r\n"), "wildcard CORS origin");
+		expect(wildcard.contains("Access-Control-Allow-Methods: GET, OPTIONS\r\n"), "wildcard CORS methods");
+		expect(wildcard.contains("Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type\r\n"), "wildcard CORS headers");
+		expect(wildcard.contains("Access-Control-Max-Age: 86400\r\n"), "wildcard CORS max age");
+		expect(not wildcard.contains("Vary: Origin\r\n"), "wildcard does not vary");
 
-		const auto preflight = Service::build_http_response({204, {}});
+		const auto preflight = Service::build_http_response({204, {}}, "*");
 		expect(preflight.starts_with("HTTP/1.1 204 No Content\r\n"), "preflight status");
 		expect(preflight.contains("Content-Length: 0\r\n"), "preflight empty body");
 		expect(preflight.contains("Access-Control-Allow-Origin: *\r\n"), "preflight CORS origin");
+
+		const auto blocked = Service::build_http_response({401, R"({"error":"unauthorized"})"}, {}, true);
+		expect(not blocked.contains("Access-Control-Allow-Origin:"), "unknown origin gets no allow header");
+		expect(blocked.contains("Vary: Origin\r\n"), "unknown origin still varies");
+
+		const auto disabled = Service::build_http_response({200, "{}"});
+		expect(not disabled.contains("Access-Control-Allow-Origin:"), "disabled CORS has no allow header");
+		expect(not disabled.contains("Vary: Origin\r\n"), "disabled CORS has no vary header");
+	}
+
+	void test_cors_policy() {
+		const auto default_policy = Service::CorsPolicy {};
+		expect(default_policy.mode == Service::CorsMode::Wildcard, "CORS default wildcard");
+		expect(Service::allowed_cors_origin(default_policy, "https://anything.example") == "*", "wildcard allows any origin");
+
+		const auto disabled = Service::parse_cors_policy("none");
+		expect(disabled.mode == Service::CorsMode::Disabled, "CORS none mode");
+		expect(Service::allowed_cors_origin(disabled, "https://frontend.example").empty(), "disabled CORS allows nothing");
+
+		const auto single = Service::parse_cors_policy("https://frontend.example");
+		expect(single.mode == Service::CorsMode::SingleOrigin, "single-origin mode");
+		expect(single.origin == "https://frontend.example", "single origin value");
+		expect(Service::allowed_cors_origin(single, "https://frontend.example") == "https://frontend.example", "matching origin allowed");
+		expect(Service::allowed_cors_origin(single, "https://evil.example").empty(), "unknown origin blocked");
+		expect(Service::allowed_cors_origin(single, "").empty(), "missing origin blocked");
+
+		const auto rejects = [](std::string_view value) {
+				try {
+						(void) Service::parse_cors_policy(value);
+				}
+				catch (const std::runtime_error&) {
+						return true;
+				}
+				return false;
+		};
+		expect(rejects(""), "empty CORS rejected");
+		expect(rejects("https://frontend.example/path"), "CORS path rejected");
+		expect(rejects("https://frontend.example?x=1"), "CORS query rejected");
+		expect(rejects("https://frontend.example#frag"), "CORS fragment rejected");
+		expect(rejects("https://user@frontend.example"), "CORS userinfo rejected");
+		expect(rejects("ftp://frontend.example"), "non-http CORS origin rejected");
+		expect(rejects("https://frontend.example,https://other.example"), "multiple CORS origins rejected");
 	}
 
 	void test_security() {
@@ -139,6 +185,7 @@ namespace {
 int main() {
 	test_request_parsing();
 	test_response_building();
+	test_cors_policy();
 	test_security();
 	test_dotenv();
 	test_json_strings();

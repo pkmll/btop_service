@@ -118,7 +118,7 @@ namespace Service {
 			return true;
 		}
 
-		void handle_client(int client, const HttpHandler& handler) {
+		void handle_client(int client, const CorsPolicy& cors, const HttpHandler& handler) {
 			const timeval timeout { .tv_sec = 5, .tv_usec = 0 };
 			::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 			::setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
@@ -151,12 +151,14 @@ namespace Service {
 				return;
 			}
 
+			const auto cors_origin = allowed_cors_origin(cors, request->origin);
+			const bool vary_origin = cors.mode == CorsMode::SingleOrigin;
 			try {
-				send_all(client, build_http_response(handler(*request)));
+				send_all(client, build_http_response(handler(*request), cors_origin, vary_origin));
 			}
 			catch (const std::exception& error) {
 				std::cerr << "Request handler failed: " << error.what() << '\n';
-				send_all(client, build_http_response({500, R"({"error":"internal server error"})"}));
+				send_all(client, build_http_response({500, R"({"error":"internal server error"})"}, cors_origin, vary_origin));
 			}
 		}
 	}
@@ -178,6 +180,7 @@ namespace Service {
 			std::string(line.substr(first_space + 1, second_space - first_space - 1)),
 			std::string(line.substr(second_space + 1)),
 			{},
+			{},
 			{}
 		};
 		if (request.method.empty() or request.target.empty() or request.target.front() != '/'
@@ -196,22 +199,56 @@ namespace Service {
 				const auto value = trim_ows(header.substr(colon + 1));
 				if (ascii_iequals(name, "authorization")) request.authorization.assign(value);
 				else if (ascii_iequals(name, "x-api-key")) request.api_key.assign(value);
+				else if (ascii_iequals(name, "origin")) request.origin.assign(value);
 			}
 			position = header_end + 2;
 		}
 		return request;
 	}
 
-	auto build_http_response(const HttpResponse& response) -> std::string {
+	auto parse_cors_policy(std::string_view value) -> CorsPolicy {
+		if (value == "*") return { CorsMode::Wildcard, {} };
+		if (value == "none") return { CorsMode::Disabled, {} };
+		if (value.empty()) throw std::runtime_error("--cors cannot be empty");
+		if (value.find_first_of(" \t\r\n,") != std::string_view::npos) {
+			throw std::runtime_error("--cors must not contain whitespace or commas");
+		}
+		if (not value.starts_with("http://") and not value.starts_with("https://")) {
+			throw std::runtime_error("--cors must be '*', 'none', or an http(s) origin");
+		}
+		const auto authority = value.substr(value.find("://") + 3);
+		if (authority.empty() or authority.find_first_of("/?#@") != std::string_view::npos) {
+			throw std::runtime_error("--cors origin must not contain a path, query, fragment, or userinfo");
+		}
+		return { CorsMode::SingleOrigin, std::string(value) };
+	}
+
+	auto allowed_cors_origin(const CorsPolicy& policy, std::string_view request_origin) -> std::string {
+		switch (policy.mode) {
+			case CorsMode::Disabled:
+				return {};
+			case CorsMode::Wildcard:
+				return "*";
+			case CorsMode::SingleOrigin:
+				return request_origin == policy.origin ? policy.origin : std::string {};
+		}
+		return {};
+	}
+
+	auto build_http_response(const HttpResponse& response, std::string_view cors_origin, bool vary_origin) -> std::string {
 		auto output = "HTTP/1.1 " + std::to_string(response.status) + ' ' + std::string(status_text(response.status))
 			+ "\r\nContent-Type: application/json; charset=utf-8"
 			+ "\r\nContent-Length: " + std::to_string(response.body.size())
 			+ "\r\nCache-Control: no-store"
-			+ "\r\nX-Content-Type-Options: nosniff"
-			+ "\r\nAccess-Control-Allow-Origin: *"
-			+ "\r\nAccess-Control-Allow-Methods: GET, OPTIONS"
-			+ "\r\nAccess-Control-Allow-Headers: Authorization, X-API-Key, Content-Type"
-			+ "\r\nAccess-Control-Max-Age: 86400";
+			+ "\r\nX-Content-Type-Options: nosniff";
+		if (not cors_origin.empty()) {
+			output += "\r\nAccess-Control-Allow-Origin: ";
+			output += cors_origin;
+			output += "\r\nAccess-Control-Allow-Methods: GET, OPTIONS"
+				"\r\nAccess-Control-Allow-Headers: Authorization, X-API-Key, Content-Type"
+				"\r\nAccess-Control-Max-Age: 86400";
+		}
+		if (vary_origin) output += "\r\nVary: Origin";
 		if (response.status == 401) output += "\r\nWWW-Authenticate: Bearer realm=\"btop_service\"";
 		if (response.status == 405) output += "\r\nAllow: GET, OPTIONS";
 		output += "\r\nConnection: close\r\n\r\n";
@@ -219,7 +256,7 @@ namespace Service {
 		return output;
 	}
 
-	void serve(const std::string& host, std::uint16_t port, const std::atomic<bool>& stopping, const HttpHandler& handler) {
+	void serve(const std::string& host, std::uint16_t port, const std::atomic<bool>& stopping, const CorsPolicy& cors, const HttpHandler& handler) {
 		auto listener = create_listener(host, port);
 		while (not stopping.load()) {
 			pollfd descriptor { .fd = listener.get(), .events = POLLIN, .revents = 0 };
@@ -243,7 +280,7 @@ namespace Service {
 				continue;
 			}
 			Socket client_socket(client);
-			handle_client(client_socket.get(), handler);
+			handle_client(client_socket.get(), cors, handler);
 		}
 	}
 }

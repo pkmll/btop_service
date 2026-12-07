@@ -14,6 +14,7 @@ Options:
   --host ADDRESS       Listen address (default: 0.0.0.0)
   --port PORT          Listen port (default: 8080)
   --interval MS        Sampling interval in milliseconds (default: 2000)
+  --cors ORIGIN        CORS: '*' (default), 'none', or one allowed origin
   --install-dir DIR    Program and configuration directory
                        (default: /opt/btop_service)
   --service-dir DIR    systemd unit directory
@@ -30,6 +31,7 @@ EOF
 host=0.0.0.0
 port=8080
 interval=2000
+cors='*'
 install_dir=/opt/btop_service
 service_dir=/etc/systemd/system
 generate_key=1
@@ -51,6 +53,11 @@ while [ "$#" -gt 0 ]; do
         --interval)
             [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
             interval=$2
+            shift 2
+            ;;
+        --cors)
+            [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+            cors=$2
             shift 2
             ;;
         --install-dir)
@@ -88,6 +95,28 @@ if [ "$interval" -lt 100 ] || [ "$interval" -gt 86400000 ]; then
     printf 'Sampling interval must be between 100 and 86400000 ms.\n' >&2
     exit 2
 fi
+case "$cors" in
+    \*|none) ;;
+    http://*|https://*)
+        case "$cors" in
+            *[[:space:],]*)
+                printf 'CORS origin must not contain whitespace or commas: %s\n' "$cors" >&2
+                exit 2
+                ;;
+        esac
+        cors_authority=${cors#*://}
+        case "$cors_authority" in
+            ''|*/*|*'?'*|*'#'*|*'@'*)
+                printf 'CORS origin must not contain a path, query, fragment, or userinfo: %s\n' "$cors" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        printf "CORS must be '*', 'none', or an http(s) origin: %s\n" "$cors" >&2
+        exit 2
+        ;;
+esac
 case "$install_dir" in
     ''|/|*[!A-Za-z0-9/._-]*) printf 'Invalid install directory: %s\n' "$install_dir" >&2; exit 2 ;;
 esac
@@ -127,6 +156,7 @@ if [ "$dry_run" -eq 1 ]; then
     printf 'Would install: %s -> %s/btop_service\n' "$source_binary" "$install_dir"
     printf 'Listen address: %s:%s\n' "$host" "$port"
     printf 'Sampling interval: %s ms\n' "$interval"
+    printf 'CORS: %s\n' "$cors"
     printf 'Configuration: %s/.env\n' "$install_dir"
     printf 'Generate API key if missing: %s\n' "$([ "$generate_key" -eq 1 ] && printf yes || printf no)"
     printf 'Service unit: %s/btop_service.service\n' "$service_dir"
@@ -183,7 +213,7 @@ Type=simple
 User=root
 Group=root
 WorkingDirectory=$install_dir
-ExecStart=$install_dir/btop_service --host $host --port $port --interval $interval
+ExecStart=$install_dir/btop_service --host $host --port $port --interval $interval --cors $cors
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10

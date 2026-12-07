@@ -13,7 +13,7 @@ monitoring service.
 
 - Read-only HTTP JSON API
 - Optional API key authentication, enforced for wildcard or public listen addresses
-- CORS access with any Origin allowed for JSON responses
+- CORS access; any Origin is allowed by default, restricted with `--cors <origin>`, or disabled with `--cors none`
 - CPU usage, per-core usage, load average, frequency, temperature, and power
 - Memory, swap, and mounted disk usage
 - Per-interface network addresses, throughput, and totals
@@ -112,6 +112,7 @@ Defaults:
 - Port: `8080`
 - Sampling interval: `2000` ms
 - API key: optional for loopback/private addresses; required for `0.0.0.0`, `::`, and public addresses
+- CORS: `*` by default; `--cors none` disables it, `--cors <origin>` allows one exact origin
 
 Options:
 
@@ -121,6 +122,7 @@ Options:
 --interval <ms>      Sampling interval, >= 100
 --api-key <key>      Require this API key, at least 16 characters
 --require-api-key    Require an API key even on loopback/private hosts
+--cors <origin>      CORS: '*' (default), 'none', or one allowed origin
 --help               Show help
 --version            Show version
 ```
@@ -230,6 +232,7 @@ Common options:
 --port <port>         Listen port
 --interval <ms>       Sampling interval
 --install-dir <dir>   Install directory
+--cors <origin>       CORS: '*' (default), 'none', or one allowed origin
 --no-key              Do not create .env; use only for loopback/private hosts
 --no-start            Install without starting the service
 --dry-run             Print the plan without changing files
@@ -239,6 +242,18 @@ Example for loopback-only access without a key:
 
 ```bash
 sudo sh ./install.sh --host 127.0.0.1 --no-key
+```
+
+Allow one frontend origin only:
+
+```bash
+sudo sh ./install.sh --cors https://frontend.example
+```
+
+Disable cross-origin access:
+
+```bash
+sudo sh ./install.sh --cors none
 ```
 
 Show the generated key:
@@ -422,9 +437,11 @@ lines, usernames, network addresses, and other host details. Do not expose the
 service directly to an untrusted network. For remote access, use a firewall,
 a TLS-terminating reverse proxy, or a private overlay network.
 
-CORS is enabled with `Access-Control-Allow-Origin: *`. When the service runs on
-loopback/LAN without an API key, any web page can read its responses. Enable an
-API key or restrict network access if that is not desired.
+CORS allows any Origin (`*`) by default. When the service runs on loopback/LAN
+without an API key, any web page can read its responses and the service logs a
+warning at startup. Use `--cors none` to disable CORS or
+`--cors https://frontend.example` to allow one exact origin. Allowlist mode does
+not send any `Access-Control-Allow-*` headers to unknown origins.
 
 ## Project status
 
