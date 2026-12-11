@@ -225,8 +225,8 @@ installer with `sh` so it also works when the download filesystem is mounted
 `noexec`:
 
 ```bash
-tar -xzf btop_service-1.4.7-ubuntu24.04-amd64.tar.gz
-cd btop_service-1.4.7-ubuntu24.04-amd64
+tar -xzf btop_service-1.4.8-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.8-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 
