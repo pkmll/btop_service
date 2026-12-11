@@ -11,15 +11,18 @@ monitoring service.
 
 ## Features
 
-- Read-only HTTP JSON API
-- Optional API key authentication, enforced for wildcard or public listen addresses
-- CORS access; any Origin is allowed by default, restricted with `--cors <origin>`, or disabled with `--cors none`
+- Read-only HTTP JSON API sharing its field contract with Windows `btop4win_service`
+- Optional API key authentication; loopback is keyless by default, private ranges require an explicit opt-in, wildcard/public addresses always require a key
+- Multiple rotating API keys, concurrent connection limits, per-client rate limiting, and authentication lockout
+- Configurable CORS: wildcard, disabled, or a comma-separated allowlist
 - CPU usage, per-core usage, load average, frequency, temperature, and power
 - Memory, swap, and mounted disk usage
 - Per-interface network addresses, throughput, and totals
 - Process list with PID, user, command, CPU, memory, threads, and state
 - Optional NVIDIA, AMD, and Intel GPU collection
-- Background sampling with cached responses
+- Process field trimming with `--process-fields`, hidden command/user, entry limits, or complete disable
+- Background sampling with cached responses; worker threads keep slow clients from blocking others
+- `/health` reports sampler state, duration, entry counts, and degraded errors
 - Graceful shutdown on `SIGINT` and `SIGTERM`
 
 ## Requirements
@@ -111,20 +114,32 @@ Defaults:
 - Address: `127.0.0.1`
 - Port: `8080`
 - Sampling interval: `2000` ms
-- API key: optional for loopback/private addresses; required for `0.0.0.0`, `::`, and public addresses
-- CORS: `*` by default; `--cors none` disables it, `--cors <origin>` allows one exact origin
+- API key: loopback is keyless by default; private ranges require a key unless
+  `--allow-private-network` is given; `0.0.0.0`, `::`, and public addresses always require one
+- CORS: `*` by default; `--cors none` disables it; `--cors a,b` allows multiple exact origins
+- Concurrent connections: 16; rate limiting off; authentication lockout after 5 failures for 60 seconds
 
 Options:
 
 ```text
---host <address>     Listen address
---port <port>        Listen port, 1-65535
---interval <ms>      Sampling interval, >= 100
---api-key <key>      Require this API key, at least 16 characters
---require-api-key    Require an API key even on loopback/private hosts
---cors <origin>      CORS: '*' (default), 'none', or one allowed origin
---help               Show help
---version            Show version
+--host <address>        Listen address
+--port <port>           Listen port, 1-65535
+--interval <ms>         Sampling interval, >= 100
+--api-key <key[,key]>   Require a key, at least 16 characters; comma-separated keys allow rotation
+--require-api-key       Require a key even on loopback
+--allow-private-network Allow keyless access from private ranges
+--cors <origins>        CORS: '*', 'none', or a comma-separated allowlist
+--max-connections <n>   Concurrent connections; excess gets 503
+--rate-limit-per-minute <n>  Requests per client per minute, 0 disables
+--auth-failure-threshold <n> Failed authentications before a 60s lockout, 0 disables
+--log-requests          Write one access log line per request
+--process-fields <level>  minimal | standard | full
+--hide-command-line     Omit processes[].command
+--hide-process-user     Omit processes[].user
+--max-processes <n>     Return at most n processes, 0 for all
+--disable-processes     Skip process collection entirely
+--help                  Show help
+--version               Show version
 ```
 
 Example. `0.0.0.0` is a wildcard address and therefore requires a key.
@@ -167,7 +182,13 @@ export BTOP_SERVICE_API_KEY="$(openssl rand -hex 32)"
 ./build/btop_service --host 0.0.0.0 --port 8080 --interval 2000
 ```
 
-Loopback and private addresses can run without a key, or enable one explicitly:
+Loopback can run without a key. Private ranges require an explicit opt-in:
+
+```bash
+./build/btop_service --host 192.168.1.20 --allow-private-network
+```
+
+Or require a key explicitly:
 
 ```bash
 BTOP_SERVICE_API_KEY="your-key-at-least-16-chars" ./build/btop_service --require-api-key
@@ -232,8 +253,16 @@ Common options:
 --port <port>         Listen port
 --interval <ms>       Sampling interval
 --install-dir <dir>   Install directory
---cors <origin>       CORS: '*' (default), 'none', or one allowed origin
---no-key              Do not create .env; use only for loopback/private hosts
+--cors <origins>      CORS: '*' (default), 'none', or a comma-separated allowlist
+--allow-private-network Allow keyless access from private ranges
+--max-connections <n> Concurrent connection limit
+--rate-limit-per-minute <n> Per-client request limit, 0 disables
+--auth-failure-threshold <n> Failed-auth lockout threshold, 0 disables
+--log-requests        Write one access log line per request
+--process-fields <level>  minimal | standard | full
+--hide-command-line / --hide-process-user / --max-processes <n> / --disable-processes
+                      Process field trimming
+--no-key              Do not create .env; use only for loopback or explicitly allowed private hosts
 --no-start            Install without starting the service
 --dry-run             Print the plan without changing files
 ```
@@ -383,6 +412,7 @@ sudo rmdir /opt/btop_service 2>/dev/null || true
 
 ## API
 
+The current API version is `1.0.0` and the route major version is `/api/v1`.
 See [API.en.md](API.en.md) for the complete JSON root object, field types,
 units, `null` semantics, and error responses.
 
@@ -391,6 +421,10 @@ units, `null` semantics, and error responses.
 ```bash
 curl -s http://127.0.0.1:8080/health
 ```
+
+It reports `status`, sampler state, last sample age and duration, process/GPU
+entry counts, and `processes_enabled`. On sampling failure it returns `503` with
+`"status":"degraded"` and an `error` field.
 
 ### `GET /api/v1/metrics`
 
@@ -419,29 +453,43 @@ as `null` or an empty array.
 
 The default bind address is loopback-only. API key policy:
 
-- `127.0.0.0/8`, `::1`, RFC1918 private networks, IPv6 ULA, and link-local
-  addresses do not require a key by default.
+- `127.0.0.0/8`, `::1`, and `localhost` are keyless by default.
+- RFC1918 private networks, IPv6 ULA, and link-local addresses require a key by
+  default; `--allow-private-network` is the explicit keyless opt-in.
 - `0.0.0.0`, `::`, public addresses, and hostnames resolving to public addresses
   require a key and refuse to start without one.
-- On addresses that are exempt by default, authentication can be enabled with
-  `--api-key`, `BTOP_SERVICE_API_KEY`, or `--require-api-key`.
+- Authentication can be enabled explicitly with `--api-key`,
+  `BTOP_SERVICE_API_KEY`, or `--require-api-key`.
 - Keys must contain at least 16 characters and no whitespace or control characters.
+  `--api-key a,b` configures multiple keys so rotation needs no restart.
 - Prefer a mode-`600` `.env` beside the executable, or the
   `BTOP_SERVICE_API_KEY` environment variable. `--api-key` is visible in
   process arguments.
 - Send the key with `Authorization: Bearer <key>` or `X-API-Key: <key>`.
   Do not put it in URL query parameters.
 
+Abuse protection:
+
+| Option | Effect |
+| --- | --- |
+| `--max-connections` | Concurrent connection limit; excess gets `503` |
+| `--rate-limit-per-minute` | Per-client sliding-window rate limit; excess gets `429` + `Retry-After` |
+| `--auth-failure-threshold` | Locks a client for 60 seconds after repeated failures |
+| `--log-requests` | One access log line per request; keys are never logged |
+
+Request headers are capped at 16 KB, socket reads/writes time out after 5 seconds,
+and API keys are compared in constant time.
+
 The service does not provide TLS. Metrics responses include process command
 lines, usernames, network addresses, and other host details. Do not expose the
 service directly to an untrusted network. For remote access, use a firewall,
 a TLS-terminating reverse proxy, or a private overlay network.
 
-CORS allows any Origin (`*`) by default. When the service runs on loopback/LAN
-without an API key, any web page can read its responses and the service logs a
-warning at startup. Use `--cors none` to disable CORS or
-`--cors https://frontend.example` to allow one exact origin. Allowlist mode does
-not send any `Access-Control-Allow-*` headers to unknown origins.
+CORS allows any Origin (`*`) by default. Without an API key, any web page can
+read the responses and the service logs a warning at startup. Use `--cors none`
+to disable CORS or `--cors https://frontend.example,http://localhost:3000` to
+allow exact origins. Allowlist mode does not send any `Access-Control-Allow-*`
+headers to unknown origins.
 
 ## Project status
 

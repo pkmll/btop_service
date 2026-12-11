@@ -10,15 +10,18 @@
 
 ## 功能
 
-- 只读 HTTP JSON API
-- 可选 API Key 验证；通配或公网监听地址强制启用
-- CORS 跨域访问；默认允许任意 Origin，可用 `--cors <origin>` 收紧或 `--cors none` 关闭
+- 只读 HTTP JSON API，与 Windows `btop4win_service` 共用字段契约
+- 可选 API Key 验证；回环默认免 Key，私网需显式允许，通配/公网强制启用
+- 多 API Key 轮换、并发连接上限、每分钟限流和认证失败锁定
+- 可配置的 CORS 跨域访问，支持通配、关闭或逗号分隔的来源白名单
 - CPU 使用率、每核心使用率、平均负载、频率、温度和功耗
 - 内存、交换分区和挂载磁盘使用情况
 - 各网络接口的地址、吞吐量和累计流量
 - 进程列表，包含 PID、用户、命令行、CPU、内存、线程数和状态
 - 可选的 NVIDIA、AMD 和 Intel GPU 采集
-- 后台定时采样并缓存响应
+- 进程字段裁剪：`--process-fields`、隐藏命令行/用户、限制数量或完全关闭
+- 后台定时采样并缓存响应；请求由 worker 线程处理，慢客户端不阻塞其他请求
+- `/health` 返回采样状态、耗时、条目数和 degraded 错误
 - 收到 `SIGINT` 或 `SIGTERM` 时优雅退出
 
 ## 环境要求
@@ -110,20 +113,32 @@ sudo sh ./install.sh
 - 监听地址：`127.0.0.1`
 - 端口：`8080`
 - 采样间隔：`2000` 毫秒
-- API Key：回环和私网地址默认不要求；`0.0.0.0`、`::` 和公网地址强制要求
-- CORS：默认 `*`；`--cors none` 关闭，`--cors <origin>` 只允许一个精确来源
+- API Key：回环默认不要求；私网默认要求，需显式 `--allow-private-network`；
+  `0.0.0.0`、`::` 和公网地址强制要求
+- CORS：默认 `*`；`--cors none` 关闭，`--cors a,b` 允许多个精确来源
+- 并发连接：16；限流默认关闭；认证失败 5 次后锁定 60 秒
 
 参数：
 
 ```text
---host <address>     监听地址
---port <port>        监听端口，1-65535
---interval <ms>      采样间隔，>= 100
---api-key <key>      设置访问 Key，至少 16 个字符
---require-api-key    即使监听本机/局域网也要求 Key
---cors <origin>      CORS：'*'（默认）、'none' 或单个允许来源
---help               显示帮助
---version            显示版本
+--host <address>        监听地址
+--port <port>           监听端口，1-65535
+--interval <ms>         采样间隔，>= 100
+--api-key <key[,key]>   设置访问 Key，至少 16 个字符；逗号分隔可轮换
+--require-api-key       即使监听回环也要求 Key
+--allow-private-network 允许私网免 Key（默认不允许）
+--cors <origins>        CORS：'*'、'none' 或逗号分隔的精确来源
+--max-connections <n>   并发连接上限，超出返回 503
+--rate-limit-per-minute <n>  每个来源每分钟请求数，0 关闭
+--auth-failure-threshold <n> 认证失败锁定阈值，0 关闭
+--log-requests          输出访问日志
+--process-fields <level>  minimal | standard | full
+--hide-command-line     不返回 processes[].command
+--hide-process-user     不返回 processes[].user
+--max-processes <n>     最多返回 n 个进程，0 为不限
+--disable-processes     完全跳过进程采集
+--help                  显示帮助
+--version               显示版本
 ```
 
 示例。`0.0.0.0` 属于通配地址，必须配置 Key。推荐将 Key 保存到
@@ -166,7 +181,13 @@ export BTOP_SERVICE_API_KEY="$(openssl rand -hex 32)"
 ./build/btop_service --host 0.0.0.0 --port 8080 --interval 2000
 ```
 
-本机或私网地址可以不带 Key；也可以主动启用：
+只在本机使用时可以不带 Key；私网免 Key 需要显式开启：
+
+```bash
+./build/btop_service --host 192.168.1.20 --allow-private-network
+```
+
+主动要求 Key 时：
 
 ```bash
 BTOP_SERVICE_API_KEY="your-key-at-least-16-chars" ./build/btop_service --require-api-key
@@ -228,8 +249,16 @@ sudo sh ./install.sh
 --port <port>         监听端口
 --interval <ms>       采样间隔
 --install-dir <dir>   安装目录
---cors <origin>       CORS：'*'（默认）、'none' 或单个允许来源
---no-key              不创建 .env，仅适用于本机/私网地址
+--cors <origins>      CORS：'*'（默认）、'none' 或逗号分隔白名单
+--allow-private-network 允许私网免 Key
+--max-connections <n> 并发连接上限
+--rate-limit-per-minute <n> 每来源每分钟限流，0 关闭
+--auth-failure-threshold <n> 认证失败锁定阈值，0 关闭
+--log-requests        输出访问日志
+--process-fields <level>  minimal | standard | full
+--hide-command-line / --hide-process-user / --max-processes <n> / --disable-processes
+                      进程字段裁剪
+--no-key              不创建 .env，仅适用于回环或显式允许的私网
 --no-start            只安装服务，不立即启动
 --dry-run             只显示计划，不修改系统
 ```
@@ -377,14 +406,17 @@ sudo rmdir /opt/btop_service 2>/dev/null || true
 
 ## API
 
-完整的 JSON 根对象、各字段类型、单位、`null` 语义和错误响应见
-[API.md](API.md)。
+当前 API 版本为 `1.0.0`，路径主版本为 `/api/v1`。完整的 JSON 根对象、
+各字段类型、单位、`null` 语义和错误响应见 [API.md](API.md)。
 
 ### `GET /health`
 
 ```bash
 curl -s http://127.0.0.1:8080/health
 ```
+
+返回 `status`、sampler 状态、上次采样时间和耗时、进程/GPU 条目数以及
+`processes_enabled`。采样失败时返回 `503`，`status` 为 `degraded` 并带 `error`。
 
 ### `GET /api/v1/metrics`
 
@@ -412,24 +444,38 @@ curl -H "X-API-Key: $BTOP_SERVICE_API_KEY" \
 
 默认只监听回环地址。API Key 策略如下：
 
-- `127.0.0.0/8`、`::1`、RFC1918 私网、IPv6 ULA 和 link-local 地址默认不要求 Key。
+- `127.0.0.0/8`、`::1` 和 `localhost` 默认不要求 Key。
+- RFC1918 私网、IPv6 ULA 和 link-local 地址默认要求 Key；
+  `--allow-private-network` 是显式免 Key 开关。
 - `0.0.0.0`、`::`、公网地址或解析到公网的主机名必须配置 Key，否则拒绝启动。
 - 在允许免 Key 的地址上，也可以通过 `--api-key`、`BTOP_SERVICE_API_KEY`
   或 `--require-api-key` 主动启用验证。
-- Key 至少 16 个字符，不能包含空白或控制字符。
+- Key 至少 16 个字符，不能包含空白或控制字符；`--api-key a,b` 可配置多个
+  Key，客户端切换后再移除旧 Key 即可轮换。
 - 推荐使用可执行文件同目录、权限为 `600` 的 `.env`；也可以使用
   `BTOP_SERVICE_API_KEY`。`--api-key` 会出现在进程参数中。
 - 请求使用 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`，
   不要把 Key 放进 URL 查询参数。
 
+滥用防护：
+
+| 参数 | 作用 |
+| --- | --- |
+| `--max-connections` | 并发连接上限，超出返回 `503` |
+| `--rate-limit-per-minute` | 按来源 IP 的滑动窗口限速，超出返回 `429` + `Retry-After` |
+| `--auth-failure-threshold` | 连续认证失败达到次数后锁定 60 秒 |
+| `--log-requests` | 每请求一行访问日志，不记录 Key 内容 |
+
+请求头上限 16 KB，连接读写超时 5 秒，Key 使用常量时间比较。
+
 服务不提供 TLS。监控响应中会包含进程命令行、用户名、网络地址以及其他
 主机信息，不要将服务直接暴露在不可信网络中。远程访问时请配合防火墙、
 TLS 终止反向代理或私有覆盖网络。
 
-默认 CORS 允许任意 Origin（`*`）。在本机/局域网免 Key 模式下，任意网页
-都可以读取该服务的响应；启动时服务会输出警告。可通过 `--cors none` 关闭，
-或用 `--cors https://frontend.example` 只允许一个精确来源。白名单模式不会
-向陌生 Origin 发送任何 `Access-Control-Allow-*` 头。
+默认 CORS 允许任意 Origin（`*`）。在免 Key 模式下，任意网页都可以读取
+该服务的响应；启动时服务会输出警告。可通过 `--cors none` 关闭，或用
+`--cors https://frontend.example,http://localhost:3000` 限制来源。白名单模式
+不会向陌生 Origin 发送任何 `Access-Control-Allow-*` 头。
 
 ## 项目状态
 

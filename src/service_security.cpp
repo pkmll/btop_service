@@ -102,8 +102,63 @@ namespace Service {
 		return found;
 	}
 
+	[[nodiscard]] auto is_loopback_address(const sockaddr* address) -> bool {
+		if (address->sa_family == AF_INET) {
+			const auto* ipv4 = reinterpret_cast<const sockaddr_in*>(address);
+			return reinterpret_cast<const unsigned char*>(&ipv4->sin_addr)[0] == 127;
+		}
+		if (address->sa_family == AF_INET6) {
+			const auto* ipv6 = reinterpret_cast<const sockaddr_in6*>(address);
+			return IN6_IS_ADDR_LOOPBACK(&ipv6->sin6_addr);
+		}
+		return false;
+	}
+
+	auto is_loopback_host(std::string_view host) -> bool {
+		host = trim(host);
+		if (host.empty()) return false;
+		if (host.size() >= 2 and host.front() == '[' and host.back() == ']') {
+			host = host.substr(1, host.size() - 2);
+		}
+		if (ascii_iequals(host, "localhost")) return true;
+
+		in_addr ipv4 {};
+		if (::inet_pton(AF_INET, std::string(host).c_str(), &ipv4) == 1)
+			return reinterpret_cast<const unsigned char*>(&ipv4)[0] == 127;
+
+		in6_addr ipv6 {};
+		if (::inet_pton(AF_INET6, std::string(host).c_str(), &ipv6) == 1) {
+			const auto* bytes = reinterpret_cast<const unsigned char*>(&ipv6);
+			const bool v4_mapped = std::all_of(bytes, bytes + 10, [](unsigned char value) { return value == 0; })
+				and bytes[10] == 0xff and bytes[11] == 0xff;
+			if (v4_mapped) return bytes[12] == 127;
+			return IN6_IS_ADDR_LOOPBACK(&ipv6);
+		}
+
+		addrinfo hints {};
+		hints.ai_family = AF_UNSPEC;
+		hints.ai_socktype = SOCK_STREAM;
+		addrinfo* raw_addresses = nullptr;
+		const std::string host_name(host);
+		if (::getaddrinfo(host_name.c_str(), nullptr, &hints, &raw_addresses) != 0) return false;
+		std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> addresses(raw_addresses, &freeaddrinfo);
+
+		bool found = false;
+		for (const auto* address = addresses.get(); address != nullptr; address = address->ai_next) {
+			found = true;
+			if (not is_loopback_address(address->ai_addr)) return false;
+		}
+		return found;
+	}
+
+	auto key_required_for_host(std::string_view host, bool allow_private_network) -> bool {
+		if (is_loopback_host(host)) return false;
+		if (allow_private_network and is_local_or_private_host(host)) return false;
+		return true;
+	}
+
 	auto host_requires_api_key(std::string_view host) -> bool {
-		return not is_local_or_private_host(host);
+		return not is_loopback_host(host);
 	}
 
 	auto extract_api_key(const HttpRequest& request) -> std::optional<std::string_view> {

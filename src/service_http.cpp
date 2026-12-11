@@ -3,11 +3,19 @@
 
 #include "service_http.hpp"
 
+#include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <ctime>
+#include <deque>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
+#include <unordered_map>
 
 #include <netdb.h>
 #include <poll.h>
@@ -18,6 +26,9 @@
 namespace Service {
 	namespace {
 		constexpr std::size_t max_header_size = 16 * 1024;
+		constexpr int socket_timeout_seconds = 5;
+
+		using Clock = std::chrono::steady_clock;
 
 		[[nodiscard]] auto ascii_iequals(std::string_view lhs, std::string_view rhs) -> bool {
 			if (lhs.size() != rhs.size()) return false;
@@ -41,7 +52,7 @@ namespace Service {
 		class Socket {
 		public:
 			explicit Socket(int fd = -1) : fd_(fd) {}
-			~Socket() { if (fd_ >= 0) ::close(fd_); }
+			~Socket() { close(); }
 
 			Socket(const Socket&) = delete;
 			Socket& operator=(const Socket&) = delete;
@@ -49,60 +60,91 @@ namespace Service {
 			Socket(Socket&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
 			Socket& operator=(Socket&& other) noexcept {
 				if (this == &other) return *this;
-				if (fd_ >= 0) ::close(fd_);
+				close();
 				fd_ = other.fd_;
 				other.fd_ = -1;
 				return *this;
 			}
 
-			[[nodiscard]] int get() const { return fd_; }
+			[[nodiscard]] auto get() const -> int { return fd_; }
+			[[nodiscard]] auto valid() const -> bool { return fd_ >= 0; }
+
+			void close() {
+				if (fd_ >= 0) {
+					::close(fd_);
+					fd_ = -1;
+				}
+			}
 
 		private:
-			int fd_;
+			int fd_ = -1;
 		};
 
 		[[nodiscard]] auto status_text(int status) -> std::string_view {
 			switch (status) {
-				case 200: return "OK";
-				case 204: return "No Content";
-				case 400: return "Bad Request";
-				case 401: return "Unauthorized";
-				case 404: return "Not Found";
-				case 405: return "Method Not Allowed";
-				case 408: return "Request Timeout";
-				case 431: return "Request Header Fields Too Large";
-				case 500: return "Internal Server Error";
-				case 503: return "Service Unavailable";
-				default: return "Error";
+			case 200: return "OK";
+			case 204: return "No Content";
+			case 400: return "Bad Request";
+			case 401: return "Unauthorized";
+			case 403: return "Forbidden";
+			case 404: return "Not Found";
+			case 405: return "Method Not Allowed";
+			case 408: return "Request Timeout";
+			case 429: return "Too Many Requests";
+			case 431: return "Request Header Fields Too Large";
+			case 500: return "Internal Server Error";
+			case 503: return "Service Unavailable";
+			default: return "Error";
 			}
 		}
 
-		[[nodiscard]] auto create_listener(const std::string& host, std::uint16_t port) -> Socket {
+		[[nodiscard]] auto build_preflight_response(std::string_view allow_origin) -> std::string {
+			auto output = std::string { "HTTP/1.1 204 No Content" };
+			if (not allow_origin.empty()) {
+				output += "\r\nAccess-Control-Allow-Origin: " + std::string(allow_origin);
+				output += "\r\nAccess-Control-Allow-Methods: GET, OPTIONS";
+				output += "\r\nAccess-Control-Allow-Headers: Authorization, X-API-Key, Content-Type";
+				output += "\r\nAccess-Control-Max-Age: 600";
+			}
+			output += "\r\nContent-Length: 0";
+			output += "\r\nCache-Control: no-store";
+			output += "\r\nConnection: close\r\n\r\n";
+			return output;
+		}
+
+		[[nodiscard]] auto create_listener(const std::string& host, std::uint16_t port, int backlog) -> Socket {
 			addrinfo hints {};
 			hints.ai_family = AF_UNSPEC;
 			hints.ai_socktype = SOCK_STREAM;
+			hints.ai_protocol = IPPROTO_TCP;
 			hints.ai_flags = AI_PASSIVE;
 
 			addrinfo* raw_addresses = nullptr;
 			const auto port_string = std::to_string(port);
-			if (const int result = ::getaddrinfo(host.c_str(), port_string.c_str(), &hints, &raw_addresses); result != 0) {
-				throw std::runtime_error("Could not resolve listen address: " + std::string(gai_strerror(result)));
-			}
+			if (const int result = ::getaddrinfo(host.c_str(), port_string.c_str(), &hints, &raw_addresses); result != 0)
+			throw std::runtime_error("Could not resolve listen address: " + std::string(gai_strerror(result)));
+
 			std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> addresses(raw_addresses, &freeaddrinfo);
 
+			int last_error = 0;
 			for (const auto* address = addresses.get(); address != nullptr; address = address->ai_next) {
 				Socket listener(::socket(address->ai_family, address->ai_socktype, address->ai_protocol));
-				if (listener.get() < 0) continue;
+				if (not listener.valid()) {
+					last_error = errno;
+					continue;
+				}
 
 				int reuse = 1;
 				::setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 				if (::bind(listener.get(), address->ai_addr, address->ai_addrlen) == 0
-					and ::listen(listener.get(), 16) == 0) {
+				and ::listen(listener.get(), backlog) == 0) {
 					return listener;
 				}
+				last_error = errno;
 			}
 
-			throw std::runtime_error("Could not bind HTTP server to " + host + ":" + port_string + ": " + std::strerror(errno));
+			throw std::runtime_error("Could not bind HTTP server to " + host + ":" + port_string + ": "
+			+ std::string(std::strerror(last_error)));
 		}
 
 		auto send_all(int client, std::string_view data) -> bool {
@@ -118,8 +160,116 @@ namespace Service {
 			return true;
 		}
 
-		void handle_client(int client, const CorsPolicy& cors, const HttpHandler& handler) {
-			const timeval timeout { .tv_sec = 5, .tv_usec = 0 };
+		//* Closing a socket with unread request bytes can make the peer see an
+		//* aborted connection instead of the error response. Drain briefly first.
+		void reject_and_close(Socket& client, const HttpResponse& response, std::string_view allow_origin) {
+			const timeval linger { .tv_sec = 0, .tv_usec = 250000 };
+			::setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO, &linger, sizeof(linger));
+			send_all(client.get(), build_http_response(response, allow_origin));
+			::shutdown(client.get(), SHUT_WR);
+			char drain[1024];
+			while (::recv(client.get(), drain, sizeof(drain), 0) > 0) {}
+			client.close();
+		}
+
+		[[nodiscard]] auto peer_address(const sockaddr_storage& address) -> std::string {
+			char host[NI_MAXHOST] = {};
+			const auto length = address.ss_family == AF_INET6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
+			if (::getnameinfo(reinterpret_cast<const sockaddr*>(&address), static_cast<socklen_t>(length),
+			host, NI_MAXHOST, nullptr, 0, NI_NUMERICHOST) != 0) {
+				return "unknown";
+			}
+			return host;
+		}
+
+		//* Sliding window limiter, one bucket per client address
+		class RateLimiter {
+		public:
+			explicit RateLimiter(int per_minute) : limit_(per_minute) {}
+
+			//* Returns 0 when allowed, otherwise the seconds to wait
+			auto check(const std::string& client) -> int {
+				if (limit_ <= 0) return 0;
+				const auto now = Clock::now();
+				std::lock_guard guard(lock_);
+				auto& window = windows_[client];
+				while (not window.empty() and now - window.front() > std::chrono::minutes(1))
+				window.pop_front();
+				if (static_cast<int>(window.size()) >= limit_) {
+					const auto wait = std::chrono::duration_cast<std::chrono::seconds>(
+					std::chrono::minutes(1) - (now - window.front()));
+					return std::max(1, static_cast<int>(wait.count()));
+				}
+				window.push_back(now);
+				return 0;
+			}
+
+		private:
+			int limit_ = 0;
+			std::mutex lock_;
+			std::unordered_map<std::string, std::deque<Clock::time_point>> windows_;
+		};
+
+		//* Counts failed authentications per client and locks out repeat offenders
+		class AuthGuard {
+		public:
+			AuthGuard(int threshold, std::chrono::seconds lockout)
+			: threshold_(threshold), lockout_(lockout) {}
+
+			//* Returns 0 when allowed, otherwise the seconds to wait
+			auto check(const std::string& client) -> int {
+				if (threshold_ <= 0) return 0;
+				const auto now = Clock::now();
+				std::lock_guard guard(lock_);
+				const auto found = entries_.find(client);
+				if (found == entries_.end()) return 0;
+				if (found->second.until <= now) return 0;
+				return std::max(1, static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(
+				found->second.until - now).count()));
+			}
+
+			void record_failure(const std::string& client) {
+				if (threshold_ <= 0) return;
+				const auto now = Clock::now();
+				std::lock_guard guard(lock_);
+				auto& entry = entries_[client];
+				if (entry.until > now) return;
+				if (entry.failures == 0 or now - entry.window_start > window_) {
+					entry.failures = 0;
+					entry.window_start = now;
+				}
+				++entry.failures;
+				if (entry.failures >= threshold_) {
+					entry.until = now + lockout_;
+					entry.failures = 0;
+				}
+			}
+
+			void record_success(const std::string& client) {
+				if (threshold_ <= 0) return;
+				std::lock_guard guard(lock_);
+				entries_.erase(client);
+			}
+
+		private:
+			struct Entry {
+				int failures = 0;
+				Clock::time_point window_start {};
+				Clock::time_point until {};
+			};
+
+			std::chrono::minutes window_ { 5 };
+			int threshold_ = 0;
+			std::chrono::seconds lockout_ { 60 };
+			std::mutex lock_;
+			std::unordered_map<std::string, Entry> entries_;
+		};
+
+		[[nodiscard]] auto handle_client(int client, const HttpHandler& handler, const HttpOptions& options,
+			const std::string& client_address, std::string& method_out, std::string& target_out) -> int {
+			method_out = "-";
+			target_out = "-";
+			const timeval timeout { .tv_sec = socket_timeout_seconds, .tv_usec = 0 };
 			::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 			::setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 
@@ -131,36 +281,107 @@ namespace Service {
 				if (received < 0) {
 					if (errno == EINTR) continue;
 					if (errno == EAGAIN or errno == EWOULDBLOCK) {
-						send_all(client, build_http_response({408, R"({"error":"request timeout"})"}));
+						send_all(client, build_http_response({408, R"({"error":"request timeout"})", {}},
+							resolve_allow_origin(options, {})));
+						return 408;
 					}
-					return;
+					return 0;
 				}
-				if (received == 0) return;
+				if (received == 0) return 0;
 				input.append(buffer, static_cast<std::size_t>(received));
 				const auto header_end = input.find("\r\n\r\n");
 				if ((header_end != std::string::npos and header_end > max_header_size)
 					or (header_end == std::string::npos and input.size() > max_header_size)) {
-					send_all(client, build_http_response({431, R"({"error":"request headers too large"})"}));
-					return;
+					send_all(client, build_http_response({431, R"({"error":"request headers too large"})", {}},
+						resolve_allow_origin(options, {})));
+					return 431;
 				}
 			}
 
-			const auto request = parse_http_request(input);
+			auto request = parse_http_request(input);
 			if (not request.has_value()) {
-				send_all(client, build_http_response({400, R"({"error":"malformed HTTP request"})"}));
-				return;
+				send_all(client, build_http_response({400, R"({"error":"malformed HTTP request"})", {}},
+					resolve_allow_origin(options, {})));
+				return 400;
+			}
+			request->client_address = client_address;
+			method_out = request->method;
+			target_out = request->target;
+			const auto allow_origin = resolve_allow_origin(options, request->origin);
+
+			//* Preflight must bypass the API key check: browsers never send credentials here
+			if (request->method == "OPTIONS") {
+				send_all(client, build_preflight_response(allow_origin));
+				return 204;
 			}
 
-			const auto cors_origin = allowed_cors_origin(cors, request->origin);
-			const bool vary_origin = cors.mode == CorsMode::SingleOrigin;
 			try {
-				send_all(client, build_http_response(handler(*request), cors_origin, vary_origin));
+				auto response = handler(*request);
+				send_all(client, build_http_response(response, allow_origin));
+				return response.status;
 			}
 			catch (const std::exception& error) {
 				std::cerr << "Request handler failed: " << error.what() << '\n';
-				send_all(client, build_http_response({500, R"({"error":"internal server error"})"}, cors_origin, vary_origin));
+				send_all(client, build_http_response({500, R"({"error":"internal server error"})", {}}, allow_origin));
+				return 500;
 			}
 		}
+
+		void log_access(const std::string& client, const std::string& method, const std::string& target,
+			int status, long long elapsed_us) {
+			const auto now = std::chrono::system_clock::now();
+			const auto seconds = std::chrono::system_clock::to_time_t(now);
+			std::tm broken {};
+			localtime_r(&seconds, &broken);
+			char stamp[32];
+			std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &broken);
+			std::clog << stamp << " | " << client << " | " << method << ' ' << target
+				<< " -> " << status << " (" << (elapsed_us / 1000.0) << " ms)" << std::endl;
+		}
+
+		//* Shared with the detached workers so they stay valid even if serve() returns
+		struct ServerState {
+			ServerState(int per_minute, int threshold, std::chrono::seconds lockout)
+				: limiter(per_minute), auth(threshold, lockout) {}
+
+			std::mutex lock;
+			std::condition_variable done;
+			std::size_t active = 0;
+			RateLimiter limiter;
+			AuthGuard auth;
+		};
+	}
+
+	auto resolve_allow_origin(const HttpOptions& options, std::string_view request_origin) -> std::string {
+		for (const auto& allowed : options.allowed_origins) {
+			if (allowed == "*") return "*";
+		}
+		if (request_origin.empty()) return {};
+		for (const auto& allowed : options.allowed_origins) {
+			if (ascii_iequals(allowed, request_origin)) return std::string(request_origin);
+		}
+		return {};
+	}
+
+	auto build_http_response(const HttpResponse& response, std::string_view allow_origin) -> std::string {
+		auto output = "HTTP/1.1 " + std::to_string(response.status) + ' ' + std::string(status_text(response.status))
+			+ "\r\nContent-Type: application/json; charset=utf-8"
+			+ "\r\nContent-Length: " + std::to_string(response.body.size())
+			+ "\r\nCache-Control: no-store"
+			+ "\r\nX-Content-Type-Options: nosniff";
+		if (not allow_origin.empty()) {
+			output += "\r\nAccess-Control-Allow-Origin: " + std::string(allow_origin);
+			output += "\r\nAccess-Control-Allow-Methods: GET, OPTIONS";
+			output += "\r\nAccess-Control-Allow-Headers: Authorization, X-API-Key, Content-Type";
+			output += "\r\nAccess-Control-Max-Age: 600";
+			if (allow_origin != "*") output += "\r\nVary: Origin";
+		}
+		if (not response.extra_headers.empty()) output += "\r\n" + response.extra_headers;
+		if (response.status == 401) output += "\r\nWWW-Authenticate: Bearer realm=\"btop_service\"";
+		if (response.status == 405) output += "\r\nAllow: GET, OPTIONS";
+		output += "\r\nConnection: close\r\n\r\n";
+		output += response.body;
+		return output;
 	}
 
 	auto parse_http_request(std::string_view input) -> std::optional<HttpRequest> {
@@ -175,14 +396,10 @@ namespace Service {
 			return std::nullopt;
 		}
 
-		HttpRequest request {
-			std::string(line.substr(0, first_space)),
-			std::string(line.substr(first_space + 1, second_space - first_space - 1)),
-			std::string(line.substr(second_space + 1)),
-			{},
-			{},
-			{}
-		};
+		HttpRequest request;
+		request.method = std::string(line.substr(0, first_space));
+		request.target = std::string(line.substr(first_space + 1, second_space - first_space - 1));
+		request.version = std::string(line.substr(second_space + 1));
 		if (request.method.empty() or request.target.empty() or request.target.front() != '/'
 			or (request.version != "HTTP/1.1" and request.version != "HTTP/1.0")) {
 			return std::nullopt;
@@ -206,58 +423,13 @@ namespace Service {
 		return request;
 	}
 
-	auto parse_cors_policy(std::string_view value) -> CorsPolicy {
-		if (value == "*") return { CorsMode::Wildcard, {} };
-		if (value == "none") return { CorsMode::Disabled, {} };
-		if (value.empty()) throw std::runtime_error("--cors cannot be empty");
-		if (value.find_first_of(" \t\r\n,") != std::string_view::npos) {
-			throw std::runtime_error("--cors must not contain whitespace or commas");
-		}
-		if (not value.starts_with("http://") and not value.starts_with("https://")) {
-			throw std::runtime_error("--cors must be '*', 'none', or an http(s) origin");
-		}
-		const auto authority = value.substr(value.find("://") + 3);
-		if (authority.empty() or authority.find_first_of("/?#@") != std::string_view::npos) {
-			throw std::runtime_error("--cors origin must not contain a path, query, fragment, or userinfo");
-		}
-		return { CorsMode::SingleOrigin, std::string(value) };
-	}
+	void serve(const std::string& host, std::uint16_t port, const std::atomic<bool>& stopping,
+		const HttpHandler& handler, const HttpOptions& options) {
+		auto listener = create_listener(host, port, static_cast<int>(options.listen_backlog));
 
-	auto allowed_cors_origin(const CorsPolicy& policy, std::string_view request_origin) -> std::string {
-		switch (policy.mode) {
-			case CorsMode::Disabled:
-				return {};
-			case CorsMode::Wildcard:
-				return "*";
-			case CorsMode::SingleOrigin:
-				return request_origin == policy.origin ? policy.origin : std::string {};
-		}
-		return {};
-	}
+		auto state = std::make_shared<ServerState>(options.rate_limit_per_minute,
+			options.auth_failure_threshold, options.auth_lockout);
 
-	auto build_http_response(const HttpResponse& response, std::string_view cors_origin, bool vary_origin) -> std::string {
-		auto output = "HTTP/1.1 " + std::to_string(response.status) + ' ' + std::string(status_text(response.status))
-			+ "\r\nContent-Type: application/json; charset=utf-8"
-			+ "\r\nContent-Length: " + std::to_string(response.body.size())
-			+ "\r\nCache-Control: no-store"
-			+ "\r\nX-Content-Type-Options: nosniff";
-		if (not cors_origin.empty()) {
-			output += "\r\nAccess-Control-Allow-Origin: ";
-			output += cors_origin;
-			output += "\r\nAccess-Control-Allow-Methods: GET, OPTIONS"
-				"\r\nAccess-Control-Allow-Headers: Authorization, X-API-Key, Content-Type"
-				"\r\nAccess-Control-Max-Age: 86400";
-		}
-		if (vary_origin) output += "\r\nVary: Origin";
-		if (response.status == 401) output += "\r\nWWW-Authenticate: Bearer realm=\"btop_service\"";
-		if (response.status == 405) output += "\r\nAllow: GET, OPTIONS";
-		output += "\r\nConnection: close\r\n\r\n";
-		output += response.body;
-		return output;
-	}
-
-	void serve(const std::string& host, std::uint16_t port, const std::atomic<bool>& stopping, const CorsPolicy& cors, const HttpHandler& handler) {
-		auto listener = create_listener(host, port);
 		while (not stopping.load()) {
 			pollfd descriptor { .fd = listener.get(), .events = POLLIN, .revents = 0 };
 			const int ready = ::poll(&descriptor, 1, 250);
@@ -273,14 +445,80 @@ namespace Service {
 				continue;
 			}
 
-			const int client = ::accept(listener.get(), nullptr, nullptr);
-			if (client < 0) {
+			sockaddr_storage peer {};
+			socklen_t peer_length = sizeof(peer);
+			Socket client(::accept(listener.get(), reinterpret_cast<sockaddr*>(&peer), &peer_length));
+			if (not client.valid()) {
 				if (errno == EINTR or errno == EAGAIN or errno == EWOULDBLOCK) continue;
 				std::cerr << "Could not accept HTTP client: " << std::strerror(errno) << '\n';
 				continue;
 			}
-			Socket client_socket(client);
-			handle_client(client_socket.get(), cors, handler);
+
+			const auto address = peer_address(peer);
+			const auto request_started = Clock::now();
+
+			bool over_limit = false;
+			{
+				std::lock_guard guard(state->lock);
+				if (state->active >= options.max_connections) over_limit = true;
+				else ++state->active;
+			}
+			if (over_limit) {
+				reject_and_close(client, {503, R"({"error":"too many connections"})", "Retry-After: 1"},
+					resolve_allow_origin(options, {}));
+				continue;
+			}
+
+			if (const int wait = state->limiter.check(address); wait > 0) {
+				reject_and_close(client, {429, R"({"error":"rate limit exceeded"})", "Retry-After: " + std::to_string(wait)},
+					resolve_allow_origin(options, {}));
+				if (options.log_requests) log_access(address, "-", "-", 429, 0);
+				std::lock_guard guard(state->lock);
+				--state->active;
+				state->done.notify_all();
+				continue;
+			}
+
+			if (const int wait = state->auth.check(address); wait > 0) {
+				reject_and_close(client, {429, R"({"error":"too many failed authentications"})", "Retry-After: " + std::to_string(wait)},
+					resolve_allow_origin(options, {}));
+				if (options.log_requests) log_access(address, "-", "-", 429, 0);
+				std::lock_guard guard(state->lock);
+				--state->active;
+				state->done.notify_all();
+				continue;
+			}
+
+			try {
+				std::thread([state, handler, options, socket = std::move(client), address, request_started]() mutable {
+					std::string method;
+					std::string target;
+					const int status = handle_client(socket.get(), handler, options, address, method, target);
+					if (status == 401) state->auth.record_failure(address);
+					else if (status == 200) state->auth.record_success(address);
+					if (options.log_requests) {
+						const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+							Clock::now() - request_started).count();
+						log_access(address, method, target, status, elapsed);
+					}
+					socket.close();
+					std::lock_guard guard(state->lock);
+					--state->active;
+					state->done.notify_all();
+				}).detach();
+			}
+			catch (const std::exception& error) {
+				std::cerr << "Could not start HTTP worker: " << error.what() << '\n';
+				client.close();
+				std::lock_guard guard(state->lock);
+				--state->active;
+				state->done.notify_all();
+			}
 		}
+
+		//* The handler captures the metrics cache by reference; do not return from
+		//* serve() until every worker is finished touching it.
+		std::unique_lock wait_lock(state->lock);
+		state->done.wait(wait_lock, [&] { return state->active == 0; });
 	}
 }

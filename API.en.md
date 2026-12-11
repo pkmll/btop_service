@@ -2,67 +2,54 @@
 
 [简体中文](API.md) | [English](API.en.md)
 
-`btop_service` exposes a read-only JSON API. Responses are UTF-8 compact JSON;
-formatting and filtering belong on the client, for example with `jq`.
+Linux `btop_service` and Windows `btop4win_service` share this JSON API contract.
+The current API version is `1.0.0` and the route major version is `/api/v1`.
+Responses are compact UTF-8 JSON; formatting and filtering are left to the client,
+for example with `jq`.
 
-A background thread updates the cached sample. The endpoint returns the most
-recent sample. Use `--interval` to configure the sampling period.
+A background thread refreshes the snapshot and the endpoint returns the most recent
+sample. Linux uses `--interval`. Windows uses `--interval` and falls back to
+`update_ms` in `btop.conf` when the flag is omitted.
+
+Examples use `curl`; on Windows PowerShell use `curl.exe`.
 
 ## Authentication
 
-When API key authentication is enabled, every endpoint requires one of these
-headers:
+When API key validation is enabled every endpoint requires one of:
 
 ```http
 Authorization: Bearer <key>
 ```
 
-or:
+or
 
 ```http
 X-API-Key: <key>
 ```
 
-See the project README for key sources and the automatic authentication policy.
+Key sources and activation rules are described in [README.en.md](README.en.md).
 
 ## CORS
 
-CORS is controlled by `--cors`:
-
-- `--cors '*'`: the default; allows any Origin. Responses contain
-  `Access-Control-Allow-Origin: *` and do not send `Vary: Origin`.
-- `--cors none`: sends no CORS headers.
-- `--cors https://frontend.example`: allows exactly one Origin. A match echoes
-  that Origin and sends `Vary: Origin`; unknown or missing Origins receive no
-  `Access-Control-Allow-*` headers and are blocked by the browser.
-
-Allowed origins receive these response headers:
+`--cors` accepts `*` (default), `none`, or a comma-separated list of exact origins.
+Wildcard mode returns `Access-Control-Allow-Origin: *`. Allowlist mode echoes only
+a matching `Origin` and adds `Vary: Origin`. Preflight requests do not need an API
+key, but they are still subject to connection and rate limits:
 
 ```http
+OPTIONS /api/v1/metrics HTTP/1.1
+Origin: https://dash.example
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: x-api-key
+```
+
+```http
+HTTP/1.1 204 No Content
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Methods: GET, OPTIONS
 Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type
-Access-Control-Max-Age: 86400
+Access-Control-Max-Age: 600
 ```
-
-In allowlist mode the first line is replaced with the actual allowed Origin and
-the response also contains:
-
-```http
-Vary: Origin
-```
-
-Browsers send an OPTIONS preflight for requests carrying `Authorization` or
-`X-API-Key`. Preflight is handled before authentication, does not require an API
-key, and returns `204 No Content` with an empty body. The actual GET request is
-still validated according to the listen-address and API key policy. Responses to
-parsed requests, including 401, 404, 405, 500, and 503, carry the applicable CORS
-headers.
-
-CORS does not use cookies and `Access-Control-Allow-Credentials` is not set.
-With the default wildcard, a loopback/LAN service without an API key can be read
-by any web page. In production, enable an API key, use `--cors none`, or use
-`--cors <origin>` to restrict origins.
 
 ## `GET /health`
 
@@ -70,14 +57,50 @@ by any web page. In production, enable an API key, use `--cors none`, or use
 curl -s http://127.0.0.1:8080/health
 ```
 
-Response:
-
 ```json
-{"status":"ok"}
+{
+  "api_version": "1.0.0",
+  "status": "ok",
+  "sampler": "running",
+  "last_sample_age_ms": 431,
+  "last_sample_duration_ms": 15,
+  "processes": 312,
+  "gpus": 1,
+  "processes_enabled": true
+}
 ```
 
-This endpoint only indicates that the service process can respond. It does not
-contain monitoring data.
+| Field | Description |
+| --- | --- |
+| `api_version` | JSON API contract version, currently `1.0.0` |
+| `status` | `ok`, or `degraded` when sampling fails |
+| `sampler` | `running` or `stopped` |
+| `last_sample_age_ms` | Milliseconds since the last sample; `null` before the first one |
+| `last_sample_duration_ms` | Duration of the last collection cycle |
+| `processes` / `gpus` | Entry counts from the latest snapshot |
+| `processes_enabled` | Whether process collection is enabled |
+| `error` | Present when `status` is `degraded` |
+
+A failed sampler returns HTTP `503` with `"status":"degraded"` and an `error` field.
+
+## Error responses
+
+| Status | Condition | Headers |
+| --- | --- | --- |
+| `400` | Malformed HTTP request | |
+| `401` | Missing or invalid API key | `WWW-Authenticate: Bearer` |
+| `404` | Unknown path | |
+| `405` | Method is not `GET` | `Allow: GET, OPTIONS` |
+| `408` | Request headers did not arrive before the timeout | |
+| `429` | Rate limit or authentication lockout | `Retry-After` |
+| `431` | Request headers exceed 16 KB | |
+| `500` | Internal request handler error | |
+| `503` | Sampling failure, or concurrent connection limit | `Retry-After` for the connection limit |
+
+Every error body is a JSON object with an `error` string. Parsed requests receive
+the applicable CORS headers. Connection-limit, rate-limit and authentication-lockout
+rejections happen before the request headers are read, so they can carry
+`Access-Control-Allow-Origin: *` only in wildcard mode.
 
 ## `GET /api/v1/metrics`
 
@@ -85,58 +108,59 @@ contain monitoring data.
 curl -s http://127.0.0.1:8080/api/v1/metrics | jq .
 ```
 
-With API key authentication:
+With an API key:
 
 ```bash
-curl -H "Authorization: Bearer $BTOP_SERVICE_API_KEY" \
+curl -s -H "Authorization: Bearer $env:BTOP_SERVICE_API_KEY" `
   http://127.0.0.1:8080/api/v1/metrics | jq .
 ```
 
-The endpoint returns a complete monitoring snapshot. There is no pagination,
-field filtering, or server-side formatting option.
+The endpoint returns one complete snapshot, with no pagination, field selection or
+server side formatting.
 
-### Example response
+### Response example
 
 ```json
 {
-  "timestamp_ms": 1796549096886,
-  "uptime_seconds": 3546.870,
+  "api_version": "1.0.0",
+  "timestamp_ms": 1796605924185,
+  "uptime_seconds": 7198.359,
   "cpu": {
     "name": "12th Gen i5-1240P",
-    "usage_percent": 0,
-    "cores": [3, 0, 1, 0],
+    "usage_percent": 42,
+    "cores": [31, 12, 0, 55],
     "load_average": [0.087, 0.275, 0.270],
-    "frequency": "2.1 GHz",
+    "frequency": "1.7 GHz",
     "temperature_celsius": null,
     "power_watts": null
   },
   "memory": {
-    "total_bytes": 31262838784,
-    "used_bytes": 1842987008,
-    "available_bytes": 29419851776,
-    "cached_bytes": 421875712,
-    "free_bytes": 29300551680,
-    "usage_percent": 6,
-    "swap_total_bytes": 0,
-    "swap_used_bytes": 0,
-    "swap_free_bytes": 0
+    "total_bytes": 68204359680,
+    "used_bytes": 19779264307,
+    "available_bytes": 48000409600,
+    "cached_bytes": 16752041984,
+    "free_bytes": 48425095373,
+    "usage_percent": 29,
+    "swap_total_bytes": 57235095552,
+    "swap_used_bytes": 4294967296,
+    "swap_free_bytes": 52940128256
   },
   "disks": [
     {
-      "mountpoint": "/",
-      "device": "/dev/nvme0n1p2",
-      "filesystem": "ext4",
-      "total_bytes": 512110190592,
-      "used_bytes": 109951162777,
-      "free_bytes": 402159027815,
-      "usage_percent": 21
+      "mountpoint": "C:\\",
+      "device": "",
+      "filesystem": "NTFS",
+      "total_bytes": 511000000000,
+      "used_bytes": 388000000000,
+      "free_bytes": 123000000000,
+      "usage_percent": 76
     }
   ],
   "network": [
     {
-      "interface": "eth0",
-      "ipv4": "192.168.1.20",
-      "ipv6": "fe80::1234:5678:9abc:def0",
+      "interface": "Ethernet",
+      "ipv4": "10.222.222.1",
+      "ipv6": "fe80::77b6:ba5a:fa72:a531",
       "connected": true,
       "download_bytes_per_second": 1024,
       "upload_bytes_per_second": 512,
@@ -148,155 +172,90 @@ field filtering, or server-side formatting option.
     {
       "pid": 20360,
       "parent_pid": 1,
-      "name": "btop_service",
-      "command": "/opt/btop_service/btop_service --host 0.0.0.0 --port 8080",
-      "user": "root",
-      "state": "S",
+      "name": "explorer",
+      "command": "C:\\Windows\\explorer.exe",
+      "user": "someone",
+      "state": null,
       "cpu_percent": 0.100,
       "cpu_cumulative_percent": 0.014,
       "memory_bytes": 5976064,
-      "threads": 2,
-      "nice": 0
+      "threads": 42
     }
   ],
   "gpus": [
     {
       "index": 0,
-      "name": "Intel Graphics",
-      "utilization_percent": 5,
-      "memory_total_bytes": 8589934592,
-      "memory_used_bytes": 536870912,
-      "memory_utilization_percent": 6,
-      "temperature_celsius": 42,
-      "power_watts": 3.250,
-      "clock_mhz": 1200,
-      "memory_clock_mhz": 3200
+      "name": "Intel(R) Iris(R) Xe Graphics",
+      "vendor": "Intel",
+      "vendor_id": 32902,
+      "device_id": 18086,
+      "utilization_percent": 7.394,
+      "memory_total_bytes": 134217728,
+      "shared_memory_bytes": 34102179840,
+      "memory_used_bytes": 0,
+      "memory_utilization_percent": 0.0,
+      "temperature_celsius": null,
+      "power_watts": null,
+      "clock_mhz": null,
+      "memory_clock_mhz": null
     }
   ]
 }
 ```
 
-## Root object
+### Fields
 
-| Field | Type | Description |
-|---|---|---|
-| `timestamp_ms` | integer | Unix timestamp of this sample in milliseconds. |
-| `uptime_seconds` | number | System uptime in seconds. |
-| `cpu` | object | CPU totals and per-core data. |
-| `memory` | object | Physical memory and swap data. |
-| `disks` | array | Mounted disks; empty when unavailable. |
-| `network` | array | Network interfaces. |
-| `processes` | array | Process list. |
-| `gpus` | array | GPUs; empty when unavailable or GPU support is disabled. |
+| Field | Description |
+| --- | --- |
+| `api_version` | JSON API contract version, currently `1.0.0` |
+| `timestamp_ms` | Sample time in Unix milliseconds |
+| `uptime_seconds` | System uptime |
+| `cpu.cores[]` | Utilisation percentage per logical core |
+| `cpu.frequency` | Current clock as a string, for example `1.7 GHz` |
+| `cpu.temperature_celsius` | Linux hardware sensors or Windows Libre Hardware Monitor; `null` when unavailable |
+| `cpu.power_watts` | Available on supported Linux paths; always `null` on Windows |
+| `memory.free_bytes` | `total_bytes - used_bytes` |
+| `memory.swap_*` | Linux swap or Windows page file |
+| `disks[].mountpoint` | Mount point or drive letter, for example `/` or `C:\\` |
+| `disks[].device` | Volume label, may be empty |
+| `disks[].filesystem` | File system, for example `NTFS`; empty when unreadable |
+| `network[].*_total_bytes` | Bytes accumulated since the service started |
+| `processes[].state` | Single-character Linux state; `null` on Windows |
+| `processes[].cpu_percent` | Share of a single core, can exceed 100; affected by process collection settings |
+| `gpus[].name` | Adapter description from the Linux vendor API or Windows DXGI |
+| `gpus[].vendor` | `NVIDIA` / `AMD` / `Intel` / `Microsoft` / `Qualcomm` / `ARM` / `Unknown` |
+| `gpus[].vendor_id` / `device_id` | PCI vendor and device ids; currently `null` on Linux |
+| `gpus[].utilization_percent` | Linux vendor sample or Windows `\GPU Engine` counters; `null` when unmeasurable |
+| `gpus[].memory_total_bytes` | Dedicated video memory; `null` when the Linux backend cannot report it |
+| `gpus[].shared_memory_bytes` | Shared system memory available to the adapter; currently `null` on Linux |
+| `gpus[].memory_used_bytes` | Used video memory; `null` when the Linux backend cannot report it |
+| `gpus[].temperature_celsius` | Linux sensors, or Windows NVIDIA NVML; `null` when unavailable |
 
-## `cpu`
+## Platform differences
 
-| Field | Type | Description |
-|---|---|---|
-| `name` | string | CPU model name. |
-| `usage_percent` | integer | Current aggregate CPU usage, 0–100. |
-| `cores` | integer[] | Current usage for each logical core, in system core order. |
-| `load_average` | number[] | 1, 5, and 15 minute load averages. |
-| `frequency` | string | Display string for the current/nominal frequency, for example `2.1 GHz`. |
-| `temperature_celsius` | number or null | CPU temperature; `null` when no sensor is available. |
-| `power_watts` | number or null | CPU power; `null` when unsupported or unreadable. |
+The field names, object structure and error semantics are shared. Platform
+capabilities change the values:
 
-## `memory`
+| Item | Linux `btop_service` | Windows `btop4win_service` |
+| --- | --- | --- |
+| `processes[].state` | Single-character Linux state such as `R` / `S` | Always `null` |
+| `cpu.power_watts` | Returned when RAPL or another sampler is available | Always `null` |
+| `cpu.load_average` | Linux 1/5/15-minute load average | Smoothed Processor Queue Length kept for compatibility |
+| `gpus[]` source | NVML / ROCm SMI / i915 and other vendor backends | DXGI adapters plus PDH GPU Engine/Adapter Memory |
+| `gpus[].vendor_id` / `device_id` | Currently `null` | PCI vendor and device ids |
+| `gpus[].shared_memory_bytes` | Currently `null` | Shared system memory reported by the adapter |
+| `gpus[].temperature_celsius` | Platform sensors | NVIDIA NVML only when `nvml.dll` is available |
+| `processes[].command` / `user` | Governed by `/proc` permissions | Governed by WMI and process-token permissions |
 
-All memory values are in bytes.
+## Field availability and process trimming
 
-| Field | Type | Description |
-|---|---|---|
-| `total_bytes` | integer | Total physical memory. |
-| `used_bytes` | integer | Used memory. |
-| `available_bytes` | integer | Available memory. |
-| `cached_bytes` | integer | Cached memory. |
-| `free_bytes` | integer | Free memory. |
-| `usage_percent` | integer | Memory usage percentage, 0–100. |
-| `swap_total_bytes` | integer | Total swap size. |
-| `swap_used_bytes` | integer | Used swap. |
-| `swap_free_bytes` | integer | Free swap. |
+Unavailable values are `null` rather than omitted; `0` means supported and currently
+zero. Arrays may be empty. Linux process command and user data depend on `/proc`
+permissions. Windows `command` and `user` depend on WMI, process tokens and the
+service account.
 
-## `disks[]`
-
-| Field | Type | Description |
-|---|---|---|
-| `mountpoint` | string | Mount point. |
-| `device` | string | Device path. |
-| `filesystem` | string | Filesystem type. |
-| `total_bytes` | integer | Total filesystem capacity in bytes. |
-| `used_bytes` | integer | Used capacity in bytes. |
-| `free_bytes` | integer | Free capacity in bytes. |
-| `usage_percent` | integer | Used percentage. |
-
-## `network[]`
-
-| Field | Type | Description |
-|---|---|---|
-| `interface` | string | Interface name. |
-| `ipv4` | string | IPv4 address reported for the interface; empty when unavailable. |
-| `ipv6` | string | IPv6 address reported for the interface; empty when unavailable. |
-| `connected` | boolean | Whether the interface is connected/available. |
-| `download_bytes_per_second` | integer | Current receive rate in bytes/second. |
-| `upload_bytes_per_second` | integer | Current transmit rate in bytes/second. |
-| `download_total_bytes` | integer | Total received bytes. |
-| `upload_total_bytes` | integer | Total transmitted bytes. |
-
-## `processes[]`
-
-| Field | Type | Description |
-|---|---|---|
-| `pid` | integer | Process ID. |
-| `parent_pid` | integer | Parent process ID. |
-| `name` | string | Process name. |
-| `command` | string | Command line; may be empty when unavailable. |
-| `user` | string | User running the process. |
-| `state` | string | One-character Linux process state, for example `R`, `S`, `D`, or `Z`. |
-| `cpu_percent` | number | CPU usage for the current sample. |
-| `cpu_cumulative_percent` | number | Cumulative CPU usage over the process lifetime. |
-| `memory_bytes` | integer | Process memory usage in bytes. |
-| `threads` | integer | Thread count. |
-| `nice` | integer | Nice value. |
-
-## `gpus[]`
-
-| Field | Type | Description |
-|---|---|---|
-| `index` | integer | Zero-based array index. |
-| `name` | string | GPU name. |
-| `utilization_percent` | integer or null | GPU utilization; `null` when unsupported. |
-| `memory_total_bytes` | integer or null | Total GPU memory; `null` when unsupported. |
-| `memory_used_bytes` | integer or null | Used GPU memory; `null` when unsupported. |
-| `memory_utilization_percent` | integer or null | Memory utilization percentage; `null` when unsupported. |
-| `temperature_celsius` | integer or null | GPU temperature; `null` when unsupported. |
-| `power_watts` | number or null | GPU power in watts; `null` when unsupported. |
-| `clock_mhz` | integer or null | GPU core clock in MHz; `null` when unsupported. |
-| `memory_clock_mhz` | integer or null | GPU memory clock in MHz; `null` when unsupported. |
-
-## Error responses
-
-Errors are JSON objects with an `error` string:
-
-```json
-{"error":"unauthorized"}
-```
-
-Common status codes:
-
-| Status | Description |
-|---|---|
-| `400` | Malformed HTTP request. |
-| `401` | Missing or incorrect API key. Includes `WWW-Authenticate: Bearer`. |
-| `404` | Unknown path. |
-| `405` | Method is not `GET`; includes `Allow: GET`. |
-| `431` | Request headers are too large. |
-| `500` | Internal service error. |
-| `503` | Metrics collection is temporarily unavailable. |
-
-## Data semantics
-
-- All byte values are bytes, not KiB or MiB.
-- `null` means the platform or device does not support the metric; `0` means supported with a current value of zero.
-- `disks`, `network`, `processes`, and `gpus` may be empty arrays.
-- Process command lines, usernames, and network addresses are sensitive host information. Restrict access as described in the README.
-- The response is compact JSON. Client tools such as `jq` should be used for formatting.
+Process fields can be trimmed with `--process-fields minimal|standard|full`,
+`--hide-command-line`, `--hide-process-user`, `--max-processes`, and
+`--disable-processes`; the options are identical on both platforms.
+`minimal` returns only `pid` / `name` / `cpu_percent` / `memory_bytes`;
+`standard` adds parent, state and thread fields; `nice` is returned only by `full`.

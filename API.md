@@ -2,87 +2,111 @@
 
 [简体中文](API.md) | [English](API.en.md)
 
-`btop_service` 提供只读 JSON API。响应使用 UTF-8 编码的紧凑 JSON；格式化和
-筛选应由客户端完成，例如使用 `jq`。
+Linux `btop_service` 与 Windows `btop4win_service` 共用本 JSON API 契约。当前 API
+版本为 `1.0.0`，路径主版本为 `/api/v1`。响应使用 UTF-8 编码的紧凑 JSON；
+格式化和筛选应由客户端完成，例如使用 `jq`。
 
-默认采样结果由后台线程更新，接口返回最近一次采样。采样周期由
-`--interval` 设置。
+后台线程按固定间隔刷新快照，接口返回最近一次采样。Linux 由 `--interval` 设置；
+Windows 由 `--interval` 设置，未指定时读取 `btop.conf` 的 `update_ms`。
+
+示例统一使用 `curl`；Windows PowerShell 中请使用 `curl.exe`。
 
 ## 认证
 
-当 API Key 验证启用时，所有端点都需要以下任一请求头：
+当 API Key 校验启用时，所有端点都需要以下任一请求头：
 
 ```http
 Authorization: Bearer <key>
 ```
 
-或：
+或
 
 ```http
 X-API-Key: <key>
 ```
 
-Key 的来源和启用规则见项目 README。
+Key 的来源和启用规则见 [README](README.md)。
 
-## CORS
+## 跨域
 
-CORS 由 `--cors` 控制：
-
-- `--cors '*'`：默认值，允许任意 Origin；响应包含
-  `Access-Control-Allow-Origin: *`，不发送 `Vary: Origin`。
-- `--cors none`：不发送任何 CORS 头。
-- `--cors https://frontend.example`：只允许这一个精确 Origin。匹配时回显该
-  Origin 并发送 `Vary: Origin`；陌生或缺失 Origin 时不发送任何
-  `Access-Control-Allow-*` 头，由浏览器自行拦截。
-
-允许的来源会收到以下响应头：
+`--cors` 接受 `*`（默认）、`none`，或逗号分隔的精确来源列表。通配模式返回
+`Access-Control-Allow-Origin: *`；白名单模式只回显匹配的 `Origin` 并附加
+`Vary: Origin`。预检请求不需要 API Key，但仍受连接数和速率限制：
 
 ```http
+OPTIONS /api/v1/metrics HTTP/1.1
+Origin: https://dash.example
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: x-api-key
+```
+
+```http
+HTTP/1.1 204 No Content
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Methods: GET, OPTIONS
 Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type
-Access-Control-Max-Age: 86400
+Access-Control-Max-Age: 600
 ```
-
-白名单模式下，第一行会替换为实际允许的 Origin，并额外包含：
-
-```http
-Vary: Origin
-```
-
-浏览器会对带 `Authorization` 或 `X-API-Key` 的请求发送 OPTIONS 预检。预检
-在鉴权之前处理，不需要 API Key，返回 `204 No Content` 且无响应体。真正的
-GET 请求仍然按照监听地址和 API Key 策略进行验证；401、404、405、500、503
-等已解析请求的响应同样携带适用的 CORS 头。
-
-CORS 不使用 Cookie，也没有设置 `Access-Control-Allow-Credentials`。默认
-允许任意 Origin 时，免 Key 的本机/LAN 服务可被任意网页读取；生产环境应
-启用 API Key，使用 `--cors none`，或用 `--cors <origin>` 限制来源。
 
 ## `GET /health`
 
-```bash
+```powershell
 curl -s http://127.0.0.1:8080/health
 ```
 
 响应：
 
 ```json
-{"status":"ok"}
+{
+  "api_version": "1.0.0",
+  "status": "ok",
+  "sampler": "running",
+  "last_sample_age_ms": 431,
+  "last_sample_duration_ms": 15,
+  "processes": 312,
+  "gpus": 1,
+  "processes_enabled": true
+}
 ```
 
-该接口只表示服务进程可以响应，不包含监控数据。
+| 字段 | 说明 |
+| --- | --- |
+| `api_version` | JSON API 契约版本，当前为 `1.0.0` |
+| `status` | `ok` 或 `degraded`（采样失败时降级并附带 `error`） |
+| `sampler` | 采样线程状态，`running` / `stopped` |
+| `last_sample_age_ms` | 距上次采样的毫秒数，尚未采样时为 `null` |
+| `last_sample_duration_ms` | 上次采样耗时 |
+| `processes` / `gpus` | 最近一次快照的条目数 |
+| `processes_enabled` | 是否启用了进程采集 |
+
+采样失败时返回 `503`，body 中 `status` 为 `degraded` 并带 `error` 字段。
+
+## 错误响应
+
+| 状态码 | 触发条件 | 响应头 |
+| --- | --- | --- |
+| `401` | 缺少或错误的 API Key | `WWW-Authenticate: Bearer` |
+| `404` | 未知路径 | |
+| `405` | 非 GET 方法 | `Allow: GET, OPTIONS` |
+| `408` | 请求在超时内没有发完 | |
+| `429` | 触发限速或认证失败锁定 | `Retry-After` |
+| `431` | 请求头超过 16 KB | |
+| `503` | 采样失败，或并发连接超限 | 连接超限时带 `Retry-After` |
+
+所有错误响应都是 `{"error":"..."}` 形式的 JSON。已解析请求的错误响应带适用的
+CORS 头；连接数超限、限流和认证锁定在读取请求头之前拒绝，只有通配模式能带
+`Access-Control-Allow-Origin: *`。
 
 ## `GET /api/v1/metrics`
 
-```bash
+```powershell
 curl -s http://127.0.0.1:8080/api/v1/metrics | jq .
 ```
 
 启用 API Key 时：
 
-```bash
-curl -H "Authorization: Bearer $BTOP_SERVICE_API_KEY" \
+```powershell
+curl -s -H "Authorization: Bearer $env:BTOP_SERVICE_API_KEY" `
   http://127.0.0.1:8080/api/v1/metrics | jq .
 ```
 
@@ -92,44 +116,45 @@ curl -H "Authorization: Bearer $BTOP_SERVICE_API_KEY" \
 
 ```json
 {
-  "timestamp_ms": 1796549096886,
-  "uptime_seconds": 3546.870,
+  "api_version": "1.0.0",
+  "timestamp_ms": 1796605924185,
+  "uptime_seconds": 7198.359,
   "cpu": {
     "name": "12th Gen i5-1240P",
-    "usage_percent": 0,
-    "cores": [3, 0, 1, 0],
+    "usage_percent": 42,
+    "cores": [31, 12, 0, 55],
     "load_average": [0.087, 0.275, 0.270],
-    "frequency": "2.1 GHz",
+    "frequency": "1.7 GHz",
     "temperature_celsius": null,
     "power_watts": null
   },
   "memory": {
-    "total_bytes": 31262838784,
-    "used_bytes": 1842987008,
-    "available_bytes": 29419851776,
-    "cached_bytes": 421875712,
-    "free_bytes": 29300551680,
-    "usage_percent": 6,
-    "swap_total_bytes": 0,
-    "swap_used_bytes": 0,
-    "swap_free_bytes": 0
+    "total_bytes": 68204359680,
+    "used_bytes": 19779264307,
+    "available_bytes": 48000409600,
+    "cached_bytes": 16752041984,
+    "free_bytes": 48425095373,
+    "usage_percent": 29,
+    "swap_total_bytes": 57235095552,
+    "swap_used_bytes": 4294967296,
+    "swap_free_bytes": 52940128256
   },
   "disks": [
     {
-      "mountpoint": "/",
-      "device": "/dev/nvme0n1p2",
-      "filesystem": "ext4",
-      "total_bytes": 512110190592,
-      "used_bytes": 109951162777,
-      "free_bytes": 402159027815,
-      "usage_percent": 21
+      "mountpoint": "C:\\",
+      "device": "",
+      "filesystem": "NTFS",
+      "total_bytes": 511000000000,
+      "used_bytes": 388000000000,
+      "free_bytes": 123000000000,
+      "usage_percent": 76
     }
   ],
   "network": [
     {
-      "interface": "eth0",
-      "ipv4": "192.168.1.20",
-      "ipv6": "fe80::1234:5678:9abc:def0",
+      "interface": "Ethernet",
+      "ipv4": "10.222.222.1",
+      "ipv6": "fe80::77b6:ba5a:fa72:a531",
       "connected": true,
       "download_bytes_per_second": 1024,
       "upload_bytes_per_second": 512,
@@ -141,155 +166,90 @@ curl -H "Authorization: Bearer $BTOP_SERVICE_API_KEY" \
     {
       "pid": 20360,
       "parent_pid": 1,
-      "name": "btop_service",
-      "command": "/opt/btop_service/btop_service --host 0.0.0.0 --port 8080",
-      "user": "root",
-      "state": "S",
+      "name": "explorer",
+      "command": "C:\\Windows\\explorer.exe",
+      "user": "someone",
+      "state": null,
       "cpu_percent": 0.100,
       "cpu_cumulative_percent": 0.014,
       "memory_bytes": 5976064,
-      "threads": 2,
-      "nice": 0
+      "threads": 42
     }
   ],
   "gpus": [
     {
       "index": 0,
-      "name": "Intel Graphics",
-      "utilization_percent": 5,
-      "memory_total_bytes": 8589934592,
-      "memory_used_bytes": 536870912,
-      "memory_utilization_percent": 6,
-      "temperature_celsius": 42,
-      "power_watts": 3.250,
-      "clock_mhz": 1200,
-      "memory_clock_mhz": 3200
+      "name": "Intel(R) Iris(R) Xe Graphics",
+      "vendor": "Intel",
+      "vendor_id": 32902,
+      "device_id": 18086,
+      "utilization_percent": 7.394,
+      "memory_total_bytes": 134217728,
+      "shared_memory_bytes": 34102179840,
+      "memory_used_bytes": 0,
+      "memory_utilization_percent": 0.0,
+      "temperature_celsius": null,
+      "power_watts": null,
+      "clock_mhz": null,
+      "memory_clock_mhz": null
     }
   ]
 }
 ```
 
-## 根对象
+### 字段说明
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `timestamp_ms` | integer | 本次采样时间的 Unix 时间戳，单位毫秒。 |
-| `uptime_seconds` | number | 系统运行时间，单位秒。 |
-| `cpu` | object | CPU 汇总数据和每核心数据。 |
-| `memory` | object | 物理内存和 Swap 数据。 |
-| `disks` | array | 已挂载磁盘列表；没有可用数据时为空数组。 |
-| `network` | array | 网络接口列表。 |
-| `processes` | array | 进程列表。 |
-| `gpus` | array | GPU 列表；没有 GPU 或构建时关闭 GPU 支持时为空数组。 |
+| 字段 | 说明 |
+| --- | --- |
+| `api_version` | JSON API 契约版本，当前为 `1.0.0` |
+| `timestamp_ms` | 采样时间（Unix 毫秒） |
+| `uptime_seconds` | 系统运行时间 |
+| `cpu.cores[]` | 每个逻辑核心的使用率百分比 |
+| `cpu.frequency` | 当前主频字符串，例如 `1.7 GHz` |
+| `cpu.temperature_celsius` | Linux 由硬件传感器提供；Windows 需要 Libre Hardware Monitor；不可用时为 `null` |
+| `cpu.power_watts` | Linux 在支持时返回；Windows 采集路径不提供，恒为 `null` |
+| `memory.free_bytes` | `total_bytes - used_bytes` |
+| `memory.swap_*` | Linux Swap 或 Windows 页面文件 |
+| `disks[].mountpoint` | 挂载点或盘符，例如 `/` 或 `C:\\` |
+| `disks[].device` | 卷标，可能为空 |
+| `disks[].filesystem` | 文件系统，例如 `NTFS`；读取失败时为空 |
+| `network[].*_total_bytes` | 服务启动以来的累计字节数 |
+| `processes[].state` | Linux 为单字符状态；Windows 为 `null` |
+| `processes[].cpu_percent` | 相对单核的占用，可能超过 100；受进程采集配置影响 |
+| `gpus[].name` | Linux 厂商 API 或 Windows DXGI 返回的适配器描述 |
+| `gpus[].vendor` | `NVIDIA` / `AMD` / `Intel` / `Microsoft` / `Qualcomm` / `ARM` / `Unknown` |
+| `gpus[].vendor_id` / `device_id` | PCI 厂商号与设备号；Linux 当前为 `null` |
+| `gpus[].utilization_percent` | Linux 厂商采集或 Windows `\GPU Engine` 计数器；不可测时为 `null` |
+| `gpus[].memory_total_bytes` | 专用显存；Linux 视后端可用性返回或 `null` |
+| `gpus[].shared_memory_bytes` | 可共享的系统内存；Linux 当前为 `null` |
+| `gpus[].memory_used_bytes` | 已用显存；Linux 视后端可用性返回或 `null` |
+| `gpus[].temperature_celsius` | 依赖 Linux 传感器或 Windows NVIDIA NVML；不可用时为 `null` |
 
-## `cpu`
+## 字段可用性与进程裁剪
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `name` | string | CPU 型号名称。 |
-| `usage_percent` | integer | 全部 CPU 的当前使用率，0–100。 |
-| `cores` | integer[] | 每个逻辑核心的当前使用率，顺序与系统核心编号一致。 |
-| `load_average` | number[] | 1、5、15 分钟平均负载。 |
-| `frequency` | string | 当前/标称频率的展示字符串，例如 `2.1 GHz`。 |
-| `temperature_celsius` | number 或 null | CPU 温度；传感器不可用时为 `null`。 |
-| `power_watts` | number 或 null | CPU 功耗；不支持或不可读时为 `null`。 |
+无法测量的字段返回 `null`，而不是省略；`0` 表示支持且当前值为零。数组可能为空。
+Linux 的进程命令和用户名由 `/proc` 权限决定；Windows 的 `command` 和 `user`
+受 WMI、进程令牌和运行账号权限影响。
 
-## `memory`
+进程字段可以用 `--process-fields minimal|standard|full`、`--hide-command-line`、
+`--hide-process-user`、`--max-processes`、`--disable-processes` 裁剪，两端选项一致。
+`minimal` 只返回 `pid` / `name` / `cpu_percent` / `memory_bytes`；`standard` 增加父进程、
+状态和线程等字段；`nice` 仅在 `full` 中返回。
 
-所有内存值单位均为字节。
+## 平台差异
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `total_bytes` | integer | 物理内存总量。 |
-| `used_bytes` | integer | 已使用内存。 |
-| `available_bytes` | integer | 可用内存。 |
-| `cached_bytes` | integer | 缓存占用。 |
-| `free_bytes` | integer | 未使用内存。 |
-| `usage_percent` | integer | 内存使用率，0–100。 |
-| `swap_total_bytes` | integer | Swap 总量。 |
-| `swap_used_bytes` | integer | Swap 已使用量。 |
-| `swap_free_bytes` | integer | Swap 剩余量。 |
+两端共享字段名、对象结构和错误语义，平台能力不同导致取值不同：
 
-## `disks[]`
+| 项目 | Linux `btop_service` | Windows `btop4win_service` |
+| --- | --- | --- |
+| `processes[].state` | 单字符 Linux 进程状态，例如 `R` / `S` | 恒为 `null` |
+| `cpu.power_watts` | 支持 RAPL 等采样路径时返回值 | 恒为 `null` |
+| `cpu.load_average` | Linux 1/5/15 分钟平均负载 | 平滑后的 Processor Queue Length，仅作兼容字段 |
+| `gpus[]` 数据源 | NVML / ROCm SMI / i915 等厂商后端 | DXGI 适配器 + PDH GPU Engine/Adapter Memory |
+| `gpus[].vendor_id` / `device_id` | 当前为 `null` | PCI 厂商号与设备号 |
+| `gpus[].shared_memory_bytes` | 当前为 `null` | 适配器可共享的系统内存 |
+| `gpus[].temperature_celsius` | 由平台传感器提供 | 仅 NVIDIA 且 `nvml.dll` 可用时有值 |
+| `processes[].command` / `user` | 由 `/proc` 权限决定 | 受 Windows WMI / 进程令牌权限影响 |
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `mountpoint` | string | 挂载点。 |
-| `device` | string | 设备路径。 |
-| `filesystem` | string | 文件系统类型。 |
-| `total_bytes` | integer | 文件系统总容量，单位字节。 |
-| `used_bytes` | integer | 已使用容量，单位字节。 |
-| `free_bytes` | integer | 可用容量，单位字节。 |
-| `usage_percent` | integer | 已使用百分比。 |
-
-## `network[]`
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `interface` | string | 网络接口名。 |
-| `ipv4` | string | 接口报告的 IPv4 地址；不可用时为空字符串。 |
-| `ipv6` | string | 接口报告的 IPv6 地址；不可用时为空字符串。 |
-| `connected` | boolean | 接口是否处于连接/可用状态。 |
-| `download_bytes_per_second` | integer | 当前下载速率，单位字节/秒。 |
-| `upload_bytes_per_second` | integer | 当前上传速率，单位字节/秒。 |
-| `download_total_bytes` | integer | 累计接收字节数。 |
-| `upload_total_bytes` | integer | 累计发送字节数。 |
-
-## `processes[]`
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `pid` | integer | 进程 ID。 |
-| `parent_pid` | integer | 父进程 ID。 |
-| `name` | string | 进程名。 |
-| `command` | string | 命令行；不可用时可能为空。 |
-| `user` | string | 运行进程的用户。 |
-| `state` | string | 单字符 Linux 进程状态，例如 `R`、`S`、`D`、`Z`。 |
-| `cpu_percent` | number | 当前采样周期的 CPU 使用率。 |
-| `cpu_cumulative_percent` | number | 进程生命周期内的累计 CPU 使用率。 |
-| `memory_bytes` | integer | 进程内存占用，单位字节。 |
-| `threads` | integer | 线程数。 |
-| `nice` | integer | nice 值。 |
-
-## `gpus[]`
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `index` | integer | GPU 在数组中的从 0 开始的索引。 |
-| `name` | string | GPU 名称。 |
-| `utilization_percent` | integer 或 null | GPU 使用率；不支持时为 `null`。 |
-| `memory_total_bytes` | integer 或 null | GPU 显存总量；不支持时为 `null`。 |
-| `memory_used_bytes` | integer 或 null | GPU 已用显存；不支持时为 `null`。 |
-| `memory_utilization_percent` | integer 或 null | 显存带宽/占用百分比；不支持时为 `null`。 |
-| `temperature_celsius` | integer 或 null | GPU 温度；不支持时为 `null`。 |
-| `power_watts` | number 或 null | GPU 功耗，单位瓦特；不支持时为 `null`。 |
-| `clock_mhz` | integer 或 null | GPU 核心时钟，单位 MHz；不支持时为 `null`。 |
-| `memory_clock_mhz` | integer 或 null | GPU 显存时钟，单位 MHz；不支持时为 `null`。 |
-
-## 错误响应
-
-错误响应同样是 JSON 对象，包含一个 `error` 字符串：
-
-```json
-{"error":"unauthorized"}
-```
-
-常见状态码：
-
-| 状态码 | 说明 |
-|---|---|
-| `400` | HTTP 请求格式错误。 |
-| `401` | 缺少或错误的 API Key。响应带 `WWW-Authenticate: Bearer`。 |
-| `404` | 未知路径。 |
-| `405` | 请求方法不是 `GET`；响应带 `Allow: GET`。 |
-| `431` | 请求头过大。 |
-| `500` | 服务内部错误。 |
-| `503` | 指标采集暂时失败。 |
-
-## 数据语义
-
-- 所有字节值都以字节为单位，不是 KiB 或 MiB。
-- `null` 表示平台或设备不支持该指标；`0` 表示支持且当前值为零。
-- `disks`、`network`、`processes`、`gpus` 可能是空数组。
-- 进程命令、用户名和网络地址属于主机敏感信息，请按 README 的部署安全建议限制访问。
-- 响应是紧凑 JSON，不要在服务端依赖缩进；使用 `jq` 等客户端工具格式化。
+进程字段可用 `--process-fields`、`--hide-command-line`、`--hide-process-user`、
+`--max-processes`、`--disable-processes` 裁剪；两端选项一致。

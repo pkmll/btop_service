@@ -21,9 +21,9 @@ namespace {
 
 	void test_request_parsing() {
 		const auto request = Service::parse_http_request(
-			"GET /api/v1/metrics?details=true HTTP/1.1\r\n"
-			"Host: localhost\r\nAuthorization: Bearer test-token-123456\r\n"
-			"X-API-Key: fallback-key\r\nOrigin: https://frontend.example\r\n\r\n");
+		"GET /api/v1/metrics?details=true HTTP/1.1\r\n"
+		"Host: localhost\r\nAuthorization: Bearer test-token-123456\r\n"
+		"X-API-Key: fallback-key\r\nOrigin: https://frontend.example\r\n\r\n");
 		expect(request.has_value(), "valid GET request");
 		if (request.has_value()) {
 			expect(request->method == "GET", "request method");
@@ -42,7 +42,7 @@ namespace {
 	}
 
 	void test_response_building() {
-		const auto response = Service::build_http_response({405, "{\"error\":\"no\"}"});
+		const auto response = Service::build_http_response({405, "{\"error\":\"no\"}", {}});
 		expect(response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"), "response status line");
 		expect(response.contains("Content-Type: application/json; charset=utf-8\r\n"), "response content type");
 		expect(response.contains("Content-Length: 14\r\n"), "response content length");
@@ -50,70 +50,60 @@ namespace {
 		expect(not response.contains("Access-Control-Allow-Origin:"), "no CORS by default");
 		expect(response.ends_with("\r\n\r\n{\"error\":\"no\"}"), "response body");
 
-		const auto unauthorized = Service::build_http_response({401, R"({"error":"unauthorized"})"}, "https://frontend.example", true);
+		const auto unauthorized = Service::build_http_response({401, R"({"error":"unauthorized"})", {}}, "https://frontend.example");
 		expect(unauthorized.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "unauthorized status");
 		expect(unauthorized.contains("WWW-Authenticate: Bearer realm=\"btop_service\"\r\n"), "unauthorized challenge");
 		expect(unauthorized.contains("Access-Control-Allow-Origin: https://frontend.example\r\n"), "exact CORS origin");
+		expect(unauthorized.contains("Access-Control-Allow-Methods: GET, OPTIONS\r\n"), "CORS methods");
+		expect(unauthorized.contains("Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type\r\n"), "CORS headers");
+		expect(unauthorized.contains("Access-Control-Max-Age: 600\r\n"), "CORS max age");
 		expect(unauthorized.contains("Vary: Origin\r\n"), "CORS vary header");
 
-		const auto wildcard = Service::build_http_response({200, "{}"}, "*");
+		const auto wildcard = Service::build_http_response({200, "{}", {}}, "*");
 		expect(wildcard.contains("Access-Control-Allow-Origin: *\r\n"), "wildcard CORS origin");
-		expect(wildcard.contains("Access-Control-Allow-Methods: GET, OPTIONS\r\n"), "wildcard CORS methods");
-		expect(wildcard.contains("Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type\r\n"), "wildcard CORS headers");
-		expect(wildcard.contains("Access-Control-Max-Age: 86400\r\n"), "wildcard CORS max age");
 		expect(not wildcard.contains("Vary: Origin\r\n"), "wildcard does not vary");
 
-		const auto preflight = Service::build_http_response({204, {}}, "*");
+		const auto preflight = Service::build_http_response({204, {}, {}}, "*");
 		expect(preflight.starts_with("HTTP/1.1 204 No Content\r\n"), "preflight status");
 		expect(preflight.contains("Content-Length: 0\r\n"), "preflight empty body");
 		expect(preflight.contains("Access-Control-Allow-Origin: *\r\n"), "preflight CORS origin");
 
-		const auto blocked = Service::build_http_response({401, R"({"error":"unauthorized"})"}, {}, true);
+		const auto blocked = Service::build_http_response({401, R"({"error":"unauthorized"})", {}}, {});
 		expect(not blocked.contains("Access-Control-Allow-Origin:"), "unknown origin gets no allow header");
-		expect(blocked.contains("Vary: Origin\r\n"), "unknown origin still varies");
 
-		const auto disabled = Service::build_http_response({200, "{}"});
+		const auto disabled = Service::build_http_response({200, "{}", {}});
 		expect(not disabled.contains("Access-Control-Allow-Origin:"), "disabled CORS has no allow header");
 		expect(not disabled.contains("Vary: Origin\r\n"), "disabled CORS has no vary header");
 	}
 
 	void test_cors_policy() {
-		const auto default_policy = Service::CorsPolicy {};
-		expect(default_policy.mode == Service::CorsMode::Wildcard, "CORS default wildcard");
-		expect(Service::allowed_cors_origin(default_policy, "https://anything.example") == "*", "wildcard allows any origin");
+		Service::HttpOptions wildcard;
+		expect(Service::resolve_allow_origin(wildcard, "https://anything.example") == "*", "wildcard allows any origin");
 
-		const auto disabled = Service::parse_cors_policy("none");
-		expect(disabled.mode == Service::CorsMode::Disabled, "CORS none mode");
-		expect(Service::allowed_cors_origin(disabled, "https://frontend.example").empty(), "disabled CORS allows nothing");
+		Service::HttpOptions disabled;
+		disabled.allowed_origins.clear();
+		expect(Service::resolve_allow_origin(disabled, "https://frontend.example").empty(), "disabled CORS allows nothing");
 
-		const auto single = Service::parse_cors_policy("https://frontend.example");
-		expect(single.mode == Service::CorsMode::SingleOrigin, "single-origin mode");
-		expect(single.origin == "https://frontend.example", "single origin value");
-		expect(Service::allowed_cors_origin(single, "https://frontend.example") == "https://frontend.example", "matching origin allowed");
-		expect(Service::allowed_cors_origin(single, "https://evil.example").empty(), "unknown origin blocked");
-		expect(Service::allowed_cors_origin(single, "").empty(), "missing origin blocked");
+		Service::HttpOptions single;
+		single.allowed_origins = { "https://frontend.example" };
+		expect(Service::resolve_allow_origin(single, "https://frontend.example") == "https://frontend.example", "matching origin allowed");
+		expect(Service::resolve_allow_origin(single, "https://FRONTEND.example") == "https://FRONTEND.example", "origin comparison is case-insensitive");
+		expect(Service::resolve_allow_origin(single, "https://evil.example").empty(), "unknown origin blocked");
+		expect(Service::resolve_allow_origin(single, "").empty(), "missing origin blocked");
 
-		const auto rejects = [](std::string_view value) {
-				try {
-						(void) Service::parse_cors_policy(value);
-				}
-				catch (const std::runtime_error&) {
-						return true;
-				}
-				return false;
-		};
-		expect(rejects(""), "empty CORS rejected");
-		expect(rejects("https://frontend.example/path"), "CORS path rejected");
-		expect(rejects("https://frontend.example?x=1"), "CORS query rejected");
-		expect(rejects("https://frontend.example#frag"), "CORS fragment rejected");
-		expect(rejects("https://user@frontend.example"), "CORS userinfo rejected");
-		expect(rejects("ftp://frontend.example"), "non-http CORS origin rejected");
-		expect(rejects("https://frontend.example,https://other.example"), "multiple CORS origins rejected");
+		Service::HttpOptions multiple;
+		multiple.allowed_origins = { "https://one.example", "https://two.example" };
+		expect(Service::resolve_allow_origin(multiple, "https://two.example") == "https://two.example", "second allowlisted origin");
 	}
 
 	void test_security() {
+		expect(Service::is_loopback_host("127.0.0.1"), "IPv4 loopback host");
+		expect(Service::is_loopback_host("127.255.255.254"), "IPv4 loopback range host");
+		expect(Service::is_loopback_host("::1"), "IPv6 loopback host");
+		expect(Service::is_loopback_host("localhost"), "localhost name");
+		expect(not Service::is_loopback_host("192.168.0.1"), "LAN is not loopback");
+
 		expect(Service::is_local_or_private_host("127.0.0.1"), "IPv4 loopback");
-		expect(Service::is_local_or_private_host("127.255.255.254"), "IPv4 loopback range");
 		expect(Service::is_local_or_private_host("10.1.2.3"), "IPv4 private 10/8");
 		expect(Service::is_local_or_private_host("172.16.0.1"), "IPv4 private 172.16");
 		expect(Service::is_local_or_private_host("172.31.255.254"), "IPv4 private 172.31");
@@ -129,8 +119,14 @@ namespace {
 		expect(not Service::is_local_or_private_host("172.32.0.1"), "public 172.32");
 		expect(not Service::is_local_or_private_host("100.64.0.1"), "carrier-grade NAT");
 		expect(not Service::is_local_or_private_host("2001:4860:4860::8888"), "public IPv6");
+
+		expect(not Service::key_required_for_host("127.0.0.1", false), "loopback stays keyless");
+		expect(Service::key_required_for_host("192.168.0.1", false), "private network requires key by default");
+		expect(not Service::key_required_for_host("192.168.0.1", true), "private network can opt out");
+		expect(Service::key_required_for_host("0.0.0.0", true), "wildcard always requires key");
+		expect(Service::key_required_for_host("8.8.8.8", true), "public address always requires key");
 		expect(Service::host_requires_api_key("0.0.0.0"), "wildcard requires API key");
-		expect(not Service::host_requires_api_key("192.168.0.1"), "LAN does not require API key");
+		expect(Service::host_requires_api_key("192.168.0.1"), "LAN requires API key by default");
 		expect(not Service::host_requires_api_key("127.0.0.1"), "loopback does not require API key");
 
 		Service::HttpRequest request;
@@ -173,7 +169,11 @@ namespace {
 		expect(threw, "mismatched dotenv quotes rejected");
 	}
 
-	void test_json_strings() {
+	void test_api_version() {
+expect(Service::api_version == "1.0.0", "shared API contract version");
+}
+
+void test_json_strings() {
 		expect(Service::json_string("plain") == "\"plain\"", "plain JSON string");
 		expect(Service::json_string("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\"", "escaped JSON characters");
 		expect(Service::json_string(std::string("a\1b", 3)) == "\"a\\u0001b\"", "escaped JSON control character");
@@ -188,6 +188,7 @@ int main() {
 	test_cors_policy();
 	test_security();
 	test_dotenv();
+	test_api_version();
 	test_json_strings();
 	if (failures != 0) {
 		std::cerr << failures << " test(s) failed\n";

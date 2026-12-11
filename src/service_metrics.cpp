@@ -3,11 +3,13 @@
 
 #include "service_metrics.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <iterator>
 #include <string>
+#include <string_view>
 
 #include <fmt/format.h>
 
@@ -28,6 +30,19 @@ namespace Service {
 			}
 			fmt::format_to(std::back_inserter(output), "{:.3f}", value);
 		}
+
+#if defined(GPU_SUPPORT)
+		[[nodiscard]] auto gpu_vendor(std::string_view name) -> std::string {
+			const auto has = [name](std::string_view needle) {
+				return name.find(needle) != std::string_view::npos;
+			};
+			if (has("NVIDIA") or has("Nvidia")) return "NVIDIA";
+			if (has("AMD") or has("Radeon")) return "AMD";
+			if (has("Intel")) return "Intel";
+			if (has("Apple")) return "Apple";
+			return "Unknown";
+		}
+#endif
 	}
 
 	auto json_string(std::string_view value) -> std::string {
@@ -38,18 +53,18 @@ namespace Service {
 			const auto character = static_cast<unsigned char>(value.at(index));
 			if (character < 0x80) {
 				switch (character) {
-					case '"': output += "\\\""; break;
-					case '\\': output += "\\\\"; break;
-					case '\b': output += "\\b"; break;
-					case '\f': output += "\\f"; break;
-					case '\n': output += "\\n"; break;
-					case '\r': output += "\\r"; break;
-					case '\t': output += "\\t"; break;
-					default:
-						if (character < 0x20) {
-							fmt::format_to(std::back_inserter(output), "\\u{:04x}", character);
-						}
-						else output.push_back(static_cast<char>(character));
+				case '"': output += "\\\""; break;
+				case '\\': output += "\\\\"; break;
+				case '\b': output += "\\b"; break;
+				case '\f': output += "\\f"; break;
+				case '\n': output += "\\n"; break;
+				case '\r': output += "\\r"; break;
+				case '\t': output += "\\t"; break;
+				default:
+					if (character < 0x20) {
+						fmt::format_to(std::back_inserter(output), "\\u{:04x}", character);
+					}
+					else output.push_back(static_cast<char>(character));
 				}
 				continue;
 			}
@@ -66,12 +81,12 @@ namespace Service {
 			if (valid and sequence_length == 3) {
 				const auto second = static_cast<unsigned char>(value.at(index + 1));
 				valid = not (character == 0xE0 and second < 0xA0)
-					and not (character == 0xED and second > 0x9F);
+				and not (character == 0xED and second > 0x9F);
 			}
 			if (valid and sequence_length == 4) {
 				const auto second = static_cast<unsigned char>(value.at(index + 1));
 				valid = not (character == 0xF0 and second < 0x90)
-					and not (character == 0xF4 and second > 0x8F);
+				and not (character == 0xF4 and second > 0x8F);
 			}
 
 			if (valid) {
@@ -84,18 +99,22 @@ namespace Service {
 		return output;
 	}
 
-	auto collect_metrics_json() -> std::string {
+	auto collect_metrics_json(const MetricsOptions& options) -> MetricsSnapshot {
 		const auto& cpu = Cpu::collect();
 #if defined(GPU_SUPPORT)
 		const auto& gpus = Gpu::collect();
 #endif
 		const auto& mem = Mem::collect();
 		Net::collect();
-		const auto& processes = Proc::collect();
+		//* Skipping the collector entirely is the cheapest way to hide process data
+		static const std::vector<Proc::proc_info> no_processes;
+		const auto& processes = options.disable_processes ? no_processes : Proc::collect();
 
 		std::string json;
 		json.reserve(64 * 1024);
-		json += "{\"timestamp_ms\":";
+		json += "{\"api_version\":";
+		json += json_string(api_version);
+		json += ",\"timestamp_ms\":";
 		json += std::to_string(Tools::time_ms());
 		json += ",\"uptime_seconds\":";
 		append_double(json, Tools::system_uptime());
@@ -192,26 +211,44 @@ namespace Service {
 		json.push_back(']');
 
 		json += ",\"processes\":[";
-		for (std::size_t index = 0; index < processes.size(); ++index) {
+		const auto process_limit = options.max_processes == 0
+		? processes.size() : std::min(processes.size(), options.max_processes);
+		const bool detailed = options.process_fields != MetricsOptions::ProcessFields::minimal;
+		const bool full = options.process_fields == MetricsOptions::ProcessFields::full;
+		const bool emit_command = detailed and not options.hide_command_line;
+		const bool emit_user = detailed and not options.hide_process_user;
+
+		for (std::size_t index = 0; index < process_limit; ++index) {
 			if (index != 0) json.push_back(',');
 			const auto& process = processes.at(index);
 			json += "{\"pid\":" + std::to_string(process.pid);
-			json += ",\"parent_pid\":" + std::to_string(process.ppid);
+			if (detailed) json += ",\"parent_pid\":" + std::to_string(process.ppid);
 			json += ",\"name\":";
 			json += json_string(process.name);
-			json += ",\"command\":";
-			json += json_string(process.cmd);
-			json += ",\"user\":";
-			json += json_string(process.user);
-			json += ",\"state\":";
-			json += json_string(std::string(1, process.state));
+			if (emit_command) {
+				json += ",\"command\":";
+				json += json_string(process.cmd);
+			}
+			if (emit_user) {
+				json += ",\"user\":";
+				json += json_string(process.user);
+			}
+			if (detailed) {
+				json += ",\"state\":";
+				if (process.state != '0' and process.state != '\0') json += json_string(std::string(1, process.state));
+				else json += "null";
+			}
 			json += ",\"cpu_percent\":";
 			append_double(json, process.cpu_p);
-			json += ",\"cpu_cumulative_percent\":";
-			append_double(json, process.cpu_c);
+			if (detailed) {
+				json += ",\"cpu_cumulative_percent\":";
+				append_double(json, process.cpu_c);
+			}
 			json += ",\"memory_bytes\":" + std::to_string(process.mem);
-			json += ",\"threads\":" + std::to_string(process.threads);
-			json += ",\"nice\":" + std::to_string(process.p_nice);
+			if (detailed) {
+				json += ",\"threads\":" + std::to_string(process.threads);
+				if (full) json += ",\"nice\":" + std::to_string(process.p_nice);
+			}
 			json.push_back('}');
 		}
 		json.push_back(']');
@@ -221,9 +258,12 @@ namespace Service {
 		for (std::size_t index = 0; index < gpus.size(); ++index) {
 			if (index != 0) json.push_back(',');
 			const auto& gpu = gpus.at(index);
+			const auto name = index < Gpu::gpu_names.size() ? Gpu::gpu_names.at(index) : std::string {};
 			json += "{\"index\":" + std::to_string(index);
-			json += ",\"name\":";
-			json += json_string(index < Gpu::gpu_names.size() ? Gpu::gpu_names.at(index) : "");
+			json += ",\"name\":" + json_string(name);
+			json += ",\"vendor\":" + json_string(gpu_vendor(name));
+			json += ",\"vendor_id\":null";
+			json += ",\"device_id\":null";
 			json += ",\"utilization_percent\":";
 			if (gpu.supported_functions.gpu_utilization) {
 				json += std::to_string(latest(gpu.gpu_percent.at("gpu-totals")));
@@ -232,6 +272,7 @@ namespace Service {
 			json += ",\"memory_total_bytes\":";
 			if (gpu.supported_functions.mem_total) json += std::to_string(gpu.mem_total);
 			else json += "null";
+			json += ",\"shared_memory_bytes\":null";
 			json += ",\"memory_used_bytes\":";
 			if (gpu.supported_functions.mem_used) json += std::to_string(gpu.mem_used);
 			else json += "null";
@@ -255,6 +296,13 @@ namespace Service {
 #endif
 		json.push_back(']');
 		json.push_back('}');
-		return json;
+
+		MetricsSnapshot snapshot;
+		snapshot.json = std::move(json);
+		snapshot.process_count = process_limit;
+#if defined(GPU_SUPPORT)
+		snapshot.gpu_count = gpus.size();
+#endif
+		return snapshot;
 	}
 }

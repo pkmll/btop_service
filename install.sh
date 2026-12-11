@@ -14,12 +14,22 @@ Options:
   --host ADDRESS       Listen address (default: 0.0.0.0)
   --port PORT          Listen port (default: 8080)
   --interval MS        Sampling interval in milliseconds (default: 2000)
-  --cors ORIGIN        CORS: '*' (default), 'none', or one allowed origin
+  --cors ORIGINS       CORS: '*' (default), 'none', or a comma-separated allowlist
+  --allow-private-network  Allow keyless access from private ranges
+  --max-connections N  Concurrent connection limit (default: 16)
+  --rate-limit-per-minute N  Per-client request limit, 0 disables (default: 0)
+  --auth-failure-threshold N Failed auth lockout threshold, 0 disables (default: 5)
+  --log-requests       Write one access log line per request
+  --process-fields LEVEL  minimal | standard | full (default: standard)
+  --hide-command-line  Omit processes[].command
+  --hide-process-user  Omit processes[].user
+  --max-processes N    Return at most N processes, 0 for all (default: 0)
+  --disable-processes  Skip process collection
   --install-dir DIR    Program and configuration directory
                        (default: /opt/btop_service)
   --service-dir DIR    systemd unit directory
                        (default: /etc/systemd/system)
-  --no-key             Do not create .env. Use only for loopback/private hosts.
+  --no-key             Do not create .env. Use only for loopback or explicitly allowed private hosts.
   --no-start           Install the unit without enabling or starting it.
   --dry-run            Print the planned installation without changing files.
   --help, -h           Show this help.
@@ -37,6 +47,16 @@ service_dir=/etc/systemd/system
 generate_key=1
 start_service=1
 dry_run=0
+allow_private_network=0
+max_connections=16
+rate_limit_per_minute=0
+auth_failure_threshold=5
+log_requests=0
+process_fields=standard
+hide_command_line=0
+hide_process_user=0
+max_processes=0
+disable_processes=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -70,6 +90,36 @@ while [ "$#" -gt 0 ]; do
             service_dir=$2
             shift 2
             ;;
+        --allow-private-network) allow_private_network=1; shift ;;
+        --max-connections)
+            [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+            max_connections=$2
+            shift 2
+            ;;
+        --rate-limit-per-minute)
+            [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+            rate_limit_per_minute=$2
+            shift 2
+            ;;
+        --auth-failure-threshold)
+            [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+            auth_failure_threshold=$2
+            shift 2
+            ;;
+        --log-requests) log_requests=1; shift ;;
+        --process-fields)
+            [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+            process_fields=$2
+            shift 2
+            ;;
+        --hide-command-line) hide_command_line=1; shift ;;
+        --hide-process-user) hide_process_user=1; shift ;;
+        --max-processes)
+            [ "$#" -ge 2 ] || { printf '%s requires a value\n' "$1" >&2; exit 2; }
+            max_processes=$2
+            shift 2
+            ;;
+        --disable-processes) disable_processes=1; shift ;;
         --no-key) generate_key=0; shift ;;
         --no-start) start_service=0; shift ;;
         --dry-run) dry_run=1; shift ;;
@@ -97,24 +147,35 @@ if [ "$interval" -lt 100 ] || [ "$interval" -gt 86400000 ]; then
 fi
 case "$cors" in
     \*|none) ;;
-    http://*|https://*)
-        case "$cors" in
-            *[[:space:],]*)
-                printf 'CORS origin must not contain whitespace or commas: %s\n' "$cors" >&2
-                exit 2
-                ;;
-        esac
-        cors_authority=${cors#*://}
-        case "$cors_authority" in
-            ''|*/*|*'?'*|*'#'*|*'@'*)
-                printf 'CORS origin must not contain a path, query, fragment, or userinfo: %s\n' "$cors" >&2
-                exit 2
-                ;;
-        esac
-        ;;
     *)
-        printf "CORS must be '*', 'none', or an http(s) origin: %s\n" "$cors" >&2
-        exit 2
+        old_ifs=$IFS
+        IFS=,
+        for cors_origin in $cors; do
+            case "$cors_origin" in
+                http://*|https://*) ;;
+                *)
+                    IFS=$old_ifs
+                    printf "CORS must be '*', 'none', or a comma-separated list of http(s) origins: %s\n" "$cors" >&2
+                    exit 2
+                    ;;
+            esac
+            case "$cors_origin" in
+                *[[:space:]]*)
+                    IFS=$old_ifs
+                    printf 'CORS origin must not contain whitespace: %s\n' "$cors_origin" >&2
+                    exit 2
+                    ;;
+            esac
+            cors_authority=${cors_origin#*://}
+            case "$cors_authority" in
+                ''|*/*|*'?'*|*'#'*|*'@'*)
+                    IFS=$old_ifs
+                    printf 'CORS origin must not contain a path, query, fragment, or userinfo: %s\n' "$cors_origin" >&2
+                    exit 2
+                    ;;
+            esac
+        done
+        IFS=$old_ifs
         ;;
 esac
 case "$install_dir" in
@@ -124,14 +185,56 @@ case "$service_dir" in
     ''|/|*[!A-Za-z0-9/._-]*) printf 'Invalid service directory: %s\n' "$service_dir" >&2; exit 2 ;;
 esac
 
+for number_name in max_connections rate_limit_per_minute auth_failure_threshold max_processes; do
+    eval "number_value=\$$number_name"
+    case "$number_value" in
+        ''|*[!0-9]*) printf 'Invalid numeric value for %s: %s\n' "$number_name" "$number_value" >&2; exit 2 ;;
+    esac
+done
+if [ "$max_connections" -lt 1 ] || [ "$max_connections" -gt 1024 ]; then
+    printf 'max_connections must be between 1 and 1024.\n' >&2
+    exit 2
+fi
+if [ "$max_processes" -gt 1000000 ]; then
+    printf 'max_processes must be between 0 and 1000000.\n' >&2
+    exit 2
+fi
+if [ "$rate_limit_per_minute" -gt 1000000 ]; then
+    printf 'rate_limit_per_minute must be between 0 and 1000000.\n' >&2
+    exit 2
+fi
+if [ "$auth_failure_threshold" -gt 1000 ]; then
+    printf 'auth_failure_threshold must be between 0 and 1000.\n' >&2
+    exit 2
+fi
+case "$process_fields" in
+    minimal|standard|full) ;;
+    *) printf 'process_fields must be minimal, standard, or full.\n' >&2; exit 2 ;;
+esac
+
 if [ "$generate_key" -eq 0 ]; then
     case "$host" in
         0.0.0.0|::)
             printf 'API key is required for %s; remove --no-key.\n' "$host" >&2
             exit 2
             ;;
+        127.*|localhost|::1)
+            ;;
+        *)
+            if [ "$allow_private_network" -ne 1 ]; then
+                printf 'Keyless access on %s requires --allow-private-network or remove --no-key.\n' "$host" >&2
+                exit 2
+            fi
+            ;;
     esac
 fi
+
+service_args="--host $host --port $port --interval $interval --cors $cors --max-connections $max_connections --rate-limit-per-minute $rate_limit_per_minute --auth-failure-threshold $auth_failure_threshold --process-fields $process_fields --max-processes $max_processes"
+if [ "$allow_private_network" -eq 1 ]; then service_args="$service_args --allow-private-network"; fi
+if [ "$log_requests" -eq 1 ]; then service_args="$service_args --log-requests"; fi
+if [ "$hide_command_line" -eq 1 ]; then service_args="$service_args --hide-command-line"; fi
+if [ "$hide_process_user" -eq 1 ]; then service_args="$service_args --hide-process-user"; fi
+if [ "$disable_processes" -eq 1 ]; then service_args="$service_args --disable-processes"; fi
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ -f "$script_dir/btop_service" ]; then
@@ -157,6 +260,7 @@ if [ "$dry_run" -eq 1 ]; then
     printf 'Listen address: %s:%s\n' "$host" "$port"
     printf 'Sampling interval: %s ms\n' "$interval"
     printf 'CORS: %s\n' "$cors"
+    printf 'Run options: %s\n' "$service_args"
     printf 'Configuration: %s/.env\n' "$install_dir"
     printf 'Generate API key if missing: %s\n' "$([ "$generate_key" -eq 1 ] && printf yes || printf no)"
     printf 'Service unit: %s/btop_service.service\n' "$service_dir"
@@ -213,7 +317,7 @@ Type=simple
 User=root
 Group=root
 WorkingDirectory=$install_dir
-ExecStart=$install_dir/btop_service --host $host --port $port --interval $interval --cors $cors
+ExecStart=$install_dir/btop_service $service_args
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10
