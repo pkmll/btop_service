@@ -10,7 +10,7 @@ if("${CMAKE_CURRENT_SOURCE_DIR}" STREQUAL "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
 project("btop_service"
-  VERSION 1.4.10
+  VERSION 1.4.11
   DESCRIPTION "A resource monitor HTTP service based on btop"
   HOMEPAGE_URL "https://github.com/aristocratos/btop"
   LANGUAGES C CXX
@@ -139,6 +139,9 @@ target_link_libraries(btop_metrics PUBLIC btop_core)
 
 add_executable(btop_service src/service_main.cpp)
 target_link_libraries(btop_service PRIVATE btop_metrics btop_http)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_link_options(btop_service PRIVATE $<$<CONFIG:Release>:-s>)
+endif()
 
 if(BTOP_LTO)
   set_target_properties(btop_http btop_metrics btop_service PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)

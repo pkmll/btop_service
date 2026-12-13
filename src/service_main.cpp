@@ -347,6 +347,8 @@ int main(int argc, char** argv) {
 				options.allowed_origins = (value == "none") ? std::vector<std::string> {} : split_list(value);
 				if (value != "none" and options.allowed_origins.empty())
 					throw std::runtime_error("--cors needs at least one origin, \"*\" or \"none\"");
+				if (not Service::validate_cors_origins(options.allowed_origins))
+					throw std::runtime_error("--cors must contain only \"*\" or comma-separated http(s) origins without paths, queries, fragments, userinfo or control characters");
 			}
 			else if (argument == "--max-connections") {
 				options.max_connections = static_cast<std::size_t>(parse_number(next_value(), 1, 1024, "--max-connections"));

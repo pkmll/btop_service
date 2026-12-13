@@ -157,6 +157,25 @@ namespace Service {
 		return true;
 	}
 
+
+auto validate_cors_origins(const std::vector<std::string>& origins) -> bool {
+if (origins.empty()) return true;
+bool wildcard = false;
+for (const auto& origin : origins) {
+if (origin == "*") {
+wildcard = true;
+continue;
+}
+if (not origin.starts_with("http://") and not origin.starts_with("https://")) return false;
+if (std::any_of(origin.begin(), origin.end(), [](unsigned char character) {
+return character <= 0x20 or character == 0x7f;
+})) return false;
+const auto authority = origin.substr(origin.find("://") + 3);
+if (authority.empty() or authority.find_first_of("/?#@") != std::string::npos) return false;
+}
+return not wildcard or origins.size() == 1;
+}
+
 	auto extract_api_key(const HttpRequest& request) -> std::optional<std::string_view> {
 		constexpr std::string_view bearer = "Bearer ";
 		const auto authorization = trim(request.authorization);

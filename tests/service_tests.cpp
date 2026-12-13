@@ -94,6 +94,16 @@ namespace {
 		Service::HttpOptions multiple;
 		multiple.allowed_origins = { "https://one.example", "https://two.example" };
 		expect(Service::resolve_allow_origin(multiple, "https://two.example") == "https://two.example", "second allowlisted origin");
+
+		expect(Service::validate_cors_origins({}), "empty CORS list is valid");
+		expect(Service::validate_cors_origins({ "*" }), "wildcard CORS is valid");
+		expect(Service::validate_cors_origins({ "https://frontend.example", "http://localhost:3000" }), "CORS allowlist is valid");
+		expect(not Service::validate_cors_origins({ "*", "https://frontend.example" }), "wildcard cannot be combined with origins");
+		expect(not Service::validate_cors_origins({ "https://frontend.example/path" }), "CORS path is rejected");
+		expect(not Service::validate_cors_origins({ "https://frontend.example?x=1" }), "CORS query is rejected");
+		expect(not Service::validate_cors_origins({ "https://user@frontend.example" }), "CORS userinfo is rejected");
+		expect(not Service::validate_cors_origins({ "ftp://frontend.example" }), "non-http CORS origin is rejected");
+		expect(not Service::validate_cors_origins({ "https://frontend.example\nX: y" }), "CORS control characters are rejected");
 	}
 
 	void test_security() {
