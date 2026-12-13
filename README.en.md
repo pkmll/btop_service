@@ -125,7 +125,7 @@ Options:
 --host <address>        Listen address
 --port <port>           Listen port, 1-65535
 --interval <ms>         Sampling interval, >= 100
---api-key <key[,key]>   Require a key, at least 16 characters; comma-separated keys allow rotation
+--api-key <key[,key]>   Require a key, at least 16 characters; comma-separated keys allow staged migration
 --require-api-key       Require a key even on loopback
 --allow-private-network Allow keyless access from private ranges
 --cors <origins>        CORS: '*', 'none', or a comma-separated allowlist
@@ -225,8 +225,8 @@ installer with `sh` so it also works when the download filesystem is mounted
 `noexec`:
 
 ```bash
-tar -xzf btop_service-1.4.11-ubuntu24.04-amd64.tar.gz
-cd btop_service-1.4.11-ubuntu24.04-amd64
+tar -xzf btop_service-1.4.12-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.12-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 
@@ -469,7 +469,7 @@ The default bind address is loopback-only. API key policy:
 - Authentication can be enabled explicitly with `--api-key`,
   `BTOP_SERVICE_API_KEY`, or `--require-api-key`.
 - Keys must contain at least 16 characters and no whitespace or control characters.
-  `--api-key a,b` configures multiple keys so rotation needs no restart.
+  `--api-key a,b` pre-stages multiple keys for client migration. Removing an old key still requires a service restart; `.env` is not hot-reloaded.
 - Prefer a mode-`600` `.env` beside the executable, or the
   `BTOP_SERVICE_API_KEY` environment variable. `--api-key` is visible in
   process arguments.
