@@ -236,6 +236,13 @@ if [ "$hide_command_line" -eq 1 ]; then service_args="$service_args --hide-comma
 if [ "$hide_process_user" -eq 1 ]; then service_args="$service_args --hide-process-user"; fi
 if [ "$disable_processes" -eq 1 ]; then service_args="$service_args --disable-processes"; fi
 
+case "$host" in
+    127.*|localhost|::1) ;;
+    *)
+        printf 'WARNING: listening on %s with plaintext HTTP. Use a firewall and a TLS reverse proxy, or bind 127.0.0.1.\n' "$host" >&2
+        ;;
+esac
+
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ -f "$script_dir/btop_service" ]; then
     source_binary="$script_dir/btop_service"
@@ -324,6 +331,14 @@ TimeoutStopSec=10
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=$install_dir
 
 [Install]
 WantedBy=multi-user.target

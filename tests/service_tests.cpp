@@ -125,9 +125,6 @@ namespace {
 		expect(not Service::key_required_for_host("192.168.0.1", true), "private network can opt out");
 		expect(Service::key_required_for_host("0.0.0.0", true), "wildcard always requires key");
 		expect(Service::key_required_for_host("8.8.8.8", true), "public address always requires key");
-		expect(Service::host_requires_api_key("0.0.0.0"), "wildcard requires API key");
-		expect(Service::host_requires_api_key("192.168.0.1"), "LAN requires API key by default");
-		expect(not Service::host_requires_api_key("127.0.0.1"), "loopback does not require API key");
 
 		Service::HttpRequest request;
 		request.authorization = "bearer test-key-123456789";

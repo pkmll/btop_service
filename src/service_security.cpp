@@ -157,10 +157,6 @@ namespace Service {
 		return true;
 	}
 
-	auto host_requires_api_key(std::string_view host) -> bool {
-		return not is_loopback_host(host);
-	}
-
 	auto extract_api_key(const HttpRequest& request) -> std::optional<std::string_view> {
 		constexpr std::string_view bearer = "Bearer ";
 		const auto authorization = trim(request.authorization);

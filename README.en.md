@@ -225,8 +225,8 @@ installer with `sh` so it also works when the download filesystem is mounted
 `noexec`:
 
 ```bash
-tar -xzf btop_service-1.4.8-ubuntu24.04-amd64.tar.gz
-cd btop_service-1.4.8-ubuntu24.04-amd64
+tar -xzf btop_service-1.4.9-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.9-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 
@@ -339,6 +339,14 @@ TimeoutStopSec=10
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/btop_service
 
 [Install]
 WantedBy=multi-user.target
@@ -479,6 +487,11 @@ Abuse protection:
 
 Request headers are capped at 16 KB, socket reads/writes time out after 5 seconds,
 and API keys are compared in constant time.
+
+> Rate limiting and authentication lockout are keyed by the TCP peer address. Behind
+> a reverse proxy every client shares the proxy IP's bucket. Apply rate limiting at
+> the proxy, or wait for trusted-proxy + `X-Forwarded-For` support. The current
+> release does not trust `X-Forwarded-For`.
 
 The service does not provide TLS. Metrics responses include process command
 lines, usernames, network addresses, and other host details. Do not expose the

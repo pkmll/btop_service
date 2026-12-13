@@ -124,7 +124,8 @@ namespace {
 		}
 
 		const auto file_key = Service::load_dotenv_api_key(env_file);
-		if (not file_key.has_value()) return;
+		if (not file_key.has_value())
+			throw std::runtime_error(".env exists but does not contain BTOP_SERVICE_API_KEY: " + env_file.string());
 		keys = split_list(*file_key);
 
 		const auto permissions = std::filesystem::status(env_file, error).permissions();
@@ -165,6 +166,7 @@ namespace {
 			cache.gpu_count = snapshot.gpu_count;
 		}
 		catch (const std::exception& error) {
+			std::cerr << "Metrics collection failed: " << error.what() << '\n';
 			std::lock_guard guard(cache.lock);
 			cache.error = error.what();
 			cache.sampled_at_ms = static_cast<long long>(Tools::time_ms());
@@ -187,7 +189,7 @@ namespace {
 		body += ",\"gpus\":" + std::to_string(cache.gpu_count);
 		body += ",\"processes_enabled\":";
 		body += processes_enabled ? "true" : "false";
-		if (not cache.error.empty()) body += ",\"error\":" + Service::json_string(cache.error);
+		if (not cache.error.empty()) body += ",\"error\":\"metrics collection failed\"";
 		body += "}";
 		return body;
 	}
@@ -265,7 +267,7 @@ namespace {
 
 			std::lock_guard guard(cache.lock);
 			if (not cache.error.empty())
-				return {503, "{\"error\":" + Service::json_string(cache.error) + "}", {}};
+				return {503, R"({"error":"metrics collection failed"})", {}};
 			return {200, cache.body, {}};
 		};
 

@@ -78,8 +78,10 @@ curl -s http://127.0.0.1:8080/health
 | `last_sample_duration_ms` | 上次采样耗时 |
 | `processes` / `gpus` | 最近一次快照的条目数 |
 | `processes_enabled` | 是否启用了进程采集 |
+| `error` | 采样失败时为通用消息，详细错误只写入服务日志 |
 
-采样失败时返回 `503`，body 中 `status` 为 `degraded` 并带 `error` 字段。
+采样失败时返回 `503`，body 中 `status` 为 `degraded` 并带通用 `error` 字段；
+内部异常详情不会返回给客户端。
 
 ## 错误响应
 

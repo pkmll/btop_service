@@ -79,9 +79,10 @@ curl -s http://127.0.0.1:8080/health
 | `last_sample_duration_ms` | Duration of the last collection cycle |
 | `processes` / `gpus` | Entry counts from the latest snapshot |
 | `processes_enabled` | Whether process collection is enabled |
-| `error` | Present when `status` is `degraded` |
+| `error` | Generic message when `status` is `degraded`; details are logged only |
 
-A failed sampler returns HTTP `503` with `"status":"degraded"` and an `error` field.
+A failed sampler returns HTTP `503` with `"status":"degraded"` and a generic `error`
+field. Internal exception details are not returned to clients.
 
 ## Error responses
 

@@ -223,8 +223,8 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 `Permission denied`：
 
 ```bash
-tar -xzf btop_service-1.4.8-ubuntu24.04-amd64.tar.gz
-cd btop_service-1.4.8-ubuntu24.04-amd64
+tar -xzf btop_service-1.4.9-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.9-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 
@@ -334,6 +334,14 @@ TimeoutStopSec=10
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/btop_service
 
 [Install]
 WantedBy=multi-user.target
@@ -467,6 +475,10 @@ curl -H "X-API-Key: $BTOP_SERVICE_API_KEY" \
 | `--log-requests` | 每请求一行访问日志，不记录 Key 内容 |
 
 请求头上限 16 KB，连接读写超时 5 秒，Key 使用常量时间比较。
+
+> 限流和认证锁定按 TCP 对端 IP 统计。部署在反向代理后时，所有客户端会共享代理
+> IP 的限流桶和锁定桶；请在代理层实施限流，或等待后续可信代理 + `X-Forwarded-For`
+> 支持。当前版本不信任 `X-Forwarded-For`。
 
 服务不提供 TLS。监控响应中会包含进程命令行、用户名、网络地址以及其他
 主机信息，不要将服务直接暴露在不可信网络中。远程访问时请配合防火墙、

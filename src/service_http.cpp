@@ -327,6 +327,23 @@ namespace Service {
 			}
 		}
 
+		[[nodiscard]] auto sanitize_log_field(std::string_view value) -> std::string {
+			static constexpr char hex[] = "0123456789abcdef";
+			std::string output;
+			output.reserve(value.size());
+			for (const unsigned char character : value) {
+				if (character >= 0x20 and character != 0x7f) {
+					output.push_back(static_cast<char>(character));
+				}
+				else {
+					output += "\\x";
+					output.push_back(hex[character >> 4]);
+					output.push_back(hex[character & 0x0f]);
+				}
+			}
+			return output;
+		}
+
 		void log_access(const std::string& client, const std::string& method, const std::string& target,
 			int status, long long elapsed_us) {
 			const auto now = std::chrono::system_clock::now();
@@ -335,7 +352,10 @@ namespace Service {
 			localtime_r(&seconds, &broken);
 			char stamp[32];
 			std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &broken);
-			std::clog << stamp << " | " << client << " | " << method << ' ' << target
+			static std::mutex log_lock;
+			std::lock_guard guard(log_lock);
+			std::clog << stamp << " | " << sanitize_log_field(client) << " | "
+				<< sanitize_log_field(method) << ' ' << sanitize_log_field(target)
 				<< " -> " << status << " (" << (elapsed_us / 1000.0) << " ms)" << std::endl;
 		}
 
@@ -491,15 +511,23 @@ namespace Service {
 
 			try {
 				std::thread([state, handler, options, socket = std::move(client), address, request_started]() mutable {
-					std::string method;
-					std::string target;
-					const int status = handle_client(socket.get(), handler, options, address, method, target);
-					if (status == 401) state->auth.record_failure(address);
-					else if (status == 200) state->auth.record_success(address);
-					if (options.log_requests) {
-						const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
-							Clock::now() - request_started).count();
-						log_access(address, method, target, status, elapsed);
+					try {
+						std::string method;
+						std::string target;
+						const int status = handle_client(socket.get(), handler, options, address, method, target);
+						if (status == 401) state->auth.record_failure(address);
+						else if (status == 200) state->auth.record_success(address);
+						if (options.log_requests) {
+							const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+								Clock::now() - request_started).count();
+							log_access(address, method, target, status, elapsed);
+						}
+					}
+					catch (const std::exception& error) {
+						std::cerr << "HTTP worker failed: " << error.what() << '\n';
+					}
+					catch (...) {
+						std::cerr << "HTTP worker failed with an unknown exception\n";
 					}
 					socket.close();
 					std::lock_guard guard(state->lock);
