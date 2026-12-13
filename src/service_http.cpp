@@ -192,6 +192,14 @@ namespace Service {
 				if (limit_ <= 0) return 0;
 				const auto now = Clock::now();
 				std::lock_guard guard(lock_);
+				if (windows_.size() >= max_tracked_clients and windows_.find(client) == windows_.end()) {
+					for (auto iterator = windows_.begin(); iterator != windows_.end();) {
+						if (iterator->second.empty() or now - iterator->second.back() > std::chrono::minutes(1))
+							iterator = windows_.erase(iterator);
+						else ++iterator;
+					}
+					if (windows_.size() >= max_tracked_clients) windows_.erase(windows_.begin());
+				}
 				auto& window = windows_[client];
 				while (not window.empty() and now - window.front() > std::chrono::minutes(1))
 				window.pop_front();
@@ -205,6 +213,7 @@ namespace Service {
 			}
 
 		private:
+			static constexpr std::size_t max_tracked_clients = 4096;
 			int limit_ = 0;
 			std::mutex lock_;
 			std::unordered_map<std::string, std::deque<Clock::time_point>> windows_;
@@ -232,6 +241,14 @@ namespace Service {
 				if (threshold_ <= 0) return;
 				const auto now = Clock::now();
 				std::lock_guard guard(lock_);
+				if (entries_.size() >= max_tracked_clients and entries_.find(client) == entries_.end()) {
+					for (auto iterator = entries_.begin(); iterator != entries_.end();) {
+						if (iterator->second.until <= now and now - iterator->second.window_start > window_)
+							iterator = entries_.erase(iterator);
+						else ++iterator;
+					}
+					if (entries_.size() >= max_tracked_clients) entries_.erase(entries_.begin());
+				}
 				auto& entry = entries_[client];
 				if (entry.until > now) return;
 				if (entry.failures == 0 or now - entry.window_start > window_) {
@@ -258,6 +275,7 @@ namespace Service {
 				Clock::time_point until {};
 			};
 
+			static constexpr std::size_t max_tracked_clients = 4096;
 			std::chrono::minutes window_ { 5 };
 			int threshold_ = 0;
 			std::chrono::seconds lockout_ { 60 };
@@ -265,8 +283,9 @@ namespace Service {
 			std::unordered_map<std::string, Entry> entries_;
 		};
 
-		[[nodiscard]] auto handle_client(int client, const HttpHandler& handler, const HttpOptions& options,
+		[[nodiscard]] auto handle_client(Socket& socket, const HttpHandler& handler, const HttpOptions& options,
 			const std::string& client_address, std::string& method_out, std::string& target_out) -> int {
+			const int client = socket.get();
 			method_out = "-";
 			target_out = "-";
 			const timeval timeout { .tv_sec = socket_timeout_seconds, .tv_usec = 0 };
@@ -281,8 +300,8 @@ namespace Service {
 				if (received < 0) {
 					if (errno == EINTR) continue;
 					if (errno == EAGAIN or errno == EWOULDBLOCK) {
-						send_all(client, build_http_response({408, R"({"error":"request timeout"})", {}},
-							resolve_allow_origin(options, {})));
+						reject_and_close(socket, {408, R"({"error":"request timeout"})", {}},
+							resolve_allow_origin(options, {}));
 						return 408;
 					}
 					return 0;
@@ -292,16 +311,16 @@ namespace Service {
 				const auto header_end = input.find("\r\n\r\n");
 				if ((header_end != std::string::npos and header_end > max_header_size)
 					or (header_end == std::string::npos and input.size() > max_header_size)) {
-					send_all(client, build_http_response({431, R"({"error":"request headers too large"})", {}},
-						resolve_allow_origin(options, {})));
+					reject_and_close(socket, {431, R"({"error":"request headers too large"})", {}},
+						resolve_allow_origin(options, {}));
 					return 431;
 				}
 			}
 
 			auto request = parse_http_request(input);
 			if (not request.has_value()) {
-				send_all(client, build_http_response({400, R"({"error":"malformed HTTP request"})", {}},
-					resolve_allow_origin(options, {})));
+				reject_and_close(socket, {400, R"({"error":"malformed HTTP request"})", {}},
+					resolve_allow_origin(options, {}));
 				return 400;
 			}
 			request->client_address = client_address;
@@ -514,7 +533,7 @@ namespace Service {
 					try {
 						std::string method;
 						std::string target;
-						const int status = handle_client(socket.get(), handler, options, address, method, target);
+						const int status = handle_client(socket, handler, options, address, method, target);
 						if (status == 401) state->auth.record_failure(address);
 						else if (status == 200) state->auth.record_success(address);
 						if (options.log_requests) {

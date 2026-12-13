@@ -223,8 +223,8 @@ BTOP_SERVICE_API_KEY=your-key-at-least-16-chars
 `Permission denied`：
 
 ```bash
-tar -xzf btop_service-1.4.9-ubuntu24.04-amd64.tar.gz
-cd btop_service-1.4.9-ubuntu24.04-amd64
+tar -xzf btop_service-1.4.10-ubuntu24.04-amd64.tar.gz
+cd btop_service-1.4.10-ubuntu24.04-amd64
 sudo sh ./install.sh
 ```
 

@@ -10,7 +10,7 @@ namespace Fx {
 
 namespace Global {
 	const vector<array<string, 2>> Banner_src = {};
-	const string Version = "1.4.9";
+	const string Version = "1.4.10";
 	atomic<bool> quitting { false };
 	string exit_error_msg;
 	atomic<bool> thread_exception { false };

@@ -10,7 +10,7 @@ if("${CMAKE_CURRENT_SOURCE_DIR}" STREQUAL "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
 project("btop_service"
-  VERSION 1.4.9
+  VERSION 1.4.10
   DESCRIPTION "A resource monitor HTTP service based on btop"
   HOMEPAGE_URL "https://github.com/aristocratos/btop"
   LANGUAGES C CXX
